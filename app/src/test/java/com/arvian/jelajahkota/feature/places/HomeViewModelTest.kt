@@ -157,5 +157,6 @@ class HomeViewModelTest {
         ): Result<User> = Result.success(user.value!!)
 
         override suspend fun updateAvatar(avatarUri: String): Result<User> = Result.success(user.value!!)
+        override suspend fun removeAvatar(): Result<User> = Result.success(user.value!!.copy(avatarUrl = null))
     }
 }

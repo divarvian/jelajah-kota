@@ -4,6 +4,8 @@ import com.arvian.jelajahkota.core.domain.model.AppSettings
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.Review
 import com.arvian.jelajahkota.core.domain.model.ReviewMetrics
+import com.arvian.jelajahkota.core.domain.model.ReviewReportReason
+import com.arvian.jelajahkota.core.domain.model.SignUpOutcome
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
@@ -26,6 +28,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,15 +39,17 @@ class ProfileViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var fakePreferencesRepository: FakePreferencesRepo
+    private lateinit var fakeAuthRepo: FakeAuthRepo
     private lateinit var viewModel: ProfileViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         fakePreferencesRepository = FakePreferencesRepo()
+        fakeAuthRepo = FakeAuthRepo()
         viewModel = ProfileViewModel(
             profileRepository = FakeProfileRepo(),
-            authRepository = FakeAuthRepo(),
+            authRepository = fakeAuthRepo,
             preferencesRepository = fakePreferencesRepository,
             favoritesRepository = FakeFavoritesRepo(),
             plansRepository = FakePlansRepo(),
@@ -65,7 +71,6 @@ class ProfileViewModelTest {
         assertEquals("test@jelajahkota.id", state.user?.email)
         assertEquals(2, state.favoritesCount)
         assertEquals(1, state.plansCount)
-        // Only reviews owned by user "1" are counted (2 out of 3 total reviews)
         assertEquals(2, state.reviewsCount)
     }
 
@@ -104,19 +109,17 @@ class ProfileViewModelTest {
     fun `toggles persist preferences to UserPreferencesRepository`() = runTest {
         viewModel.toggleLocation(false)
         viewModel.toggleDarkMode(true)
-        viewModel.togglePushNotifications(false)
-        viewModel.toggleEmailNotifications(true)
+        viewModel.togglePlanReminders(true)
         testDispatcher.scheduler.advanceUntilIdle()
 
         val savedSettings = fakePreferencesRepository.observeAppSettings().first()
         assertFalse(savedSettings.locationEnabled)
         assertTrue(savedSettings.darkModeEnabled)
-        assertFalse(savedSettings.pushNotificationsEnabled)
-        assertTrue(savedSettings.emailNotificationsEnabled)
+        assertTrue(savedSettings.planRemindersEnabled)
     }
 
     @Test
-    fun `saveProfile uploadAvatar and signOut update UiState flags`() = runTest {
+    fun `saveProfile uploadAvatar removeAvatar and signOut update UiState flags`() = runTest {
         viewModel.onFullNameChange("Updated Name")
         viewModel.saveProfile()
         testDispatcher.scheduler.advanceUntilIdle()
@@ -130,9 +133,41 @@ class ProfileViewModelTest {
         assertTrue(viewModel.uiState.value.avatarUpdated)
         assertEquals(newUri, viewModel.uiState.value.user?.avatarUrl)
 
+        viewModel.removeAvatar()
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.avatarRemoved)
+        assertNull(viewModel.uiState.value.user?.avatarUrl)
+
         viewModel.signOut()
         testDispatcher.scheduler.advanceUntilIdle()
         assertTrue(viewModel.uiState.value.signedOut)
+    }
+
+    @Test
+    fun `changePassword validates input and succeeds on valid credentials`() = runTest {
+        viewModel.changePassword("oldPass123", "short", "short")
+        assertNotNull(viewModel.uiState.value.dialogErrorMessage)
+        assertFalse(viewModel.uiState.value.passwordChanged)
+
+        viewModel.changePassword("oldPass123", "NewPass123!", "Mismatch!")
+        assertNotNull(viewModel.uiState.value.dialogErrorMessage)
+
+        viewModel.changePassword("oldPass123", "NewPass123!", "NewPass123!")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.passwordChanged)
+        assertNull(viewModel.uiState.value.dialogErrorMessage)
+    }
+
+    @Test
+    fun `deleteAccount requires HAPUS keyword and sets accountDeleted flag`() = runTest {
+        viewModel.deleteAccount("salah")
+        assertFalse(viewModel.uiState.value.accountDeleted)
+        assertNotNull(viewModel.uiState.value.dialogErrorMessage)
+
+        viewModel.deleteAccount("HAPUS")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.accountDeleted)
+        assertTrue(fakeAuthRepo.deleteCalled)
     }
 
     private class FakeProfileRepo : ProfileRepository {
@@ -168,18 +203,32 @@ class ProfileViewModelTest {
             userFlow.value = updated
             return Result.success(updated)
         }
+
+        override suspend fun removeAvatar(): Result<User> {
+            val current = userFlow.value ?: return Result.failure(IllegalStateException("Guest"))
+            val updated = current.copy(avatarUrl = null, avatarStoragePath = null)
+            userFlow.value = updated
+            return Result.success(updated)
+        }
     }
 
     private class FakeAuthRepo : AuthRepository {
+        var deleteCalled = false
         override suspend fun signIn(email: String, password: String): Result<User> =
             Result.success(User(id = "1", fullName = "Test", email = email))
 
-        override suspend fun signUp(fullName: String, email: String, password: String): Result<User> =
-            Result.success(User(id = "1", fullName = fullName, email = email))
+        override suspend fun signUp(fullName: String, email: String, password: String): Result<SignUpOutcome> =
+            Result.success(SignUpOutcome.SignedIn(User(id = "1", fullName = fullName, email = email)))
 
+        override suspend fun resendVerificationEmail(email: String): Result<Unit> = Result.success(Unit)
         override suspend fun sendPasswordResetEmail(email: String): Result<Unit> = Result.success(Unit)
         override suspend fun verifyOtp(email: String, otp: String): Result<Unit> = Result.success(Unit)
         override suspend fun resetPassword(email: String, newPassword: String): Result<Unit> = Result.success(Unit)
+        override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> = Result.success(Unit)
+        override suspend fun deleteAccount(): Result<Unit> {
+            deleteCalled = true
+            return Result.success(Unit)
+        }
         override fun getCurrentUser(): Flow<User?> = flowOf(null)
         override suspend fun signOut(): Result<Unit> = Result.success(Unit)
     }
@@ -198,12 +247,8 @@ class ProfileViewModelTest {
             settings.value = settings.value.copy(darkModeEnabled = enabled)
         }
 
-        override suspend fun setPushNotificationsEnabled(enabled: Boolean) {
-            settings.value = settings.value.copy(pushNotificationsEnabled = enabled)
-        }
-
-        override suspend fun setEmailNotificationsEnabled(enabled: Boolean) {
-            settings.value = settings.value.copy(emailNotificationsEnabled = enabled)
+        override suspend fun setPlanRemindersEnabled(enabled: Boolean) {
+            settings.value = settings.value.copy(planRemindersEnabled = enabled)
         }
 
         override fun getRememberedEmail(): Flow<String?> = rememberedEmail
@@ -216,7 +261,7 @@ class ProfileViewModelTest {
         override fun getFavoritePlaceIds(): Flow<Set<String>> = flowOf(setOf("p1", "p2"))
         override fun getFavoritePlaces(): Flow<List<Place>> = flowOf(emptyList())
         override fun isFavorite(placeId: String): Flow<Boolean> = flowOf(false)
-        override suspend fun toggleFavorite(placeId: String): Boolean = true
+        override suspend fun toggleFavorite(placeId: String): Result<Boolean> = Result.success(true)
     }
 
     private class FakePlansRepo : PlansRepository {
@@ -238,14 +283,21 @@ class ProfileViewModelTest {
 
         override fun getPlanById(planId: String): Flow<VisitPlan?> = flowOf(null)
         override suspend fun savePlan(plan: VisitPlan): Result<VisitPlan> = Result.success(plan)
+        override suspend fun updatePlan(
+            planId: String,
+            startEpochDay: Long,
+            endEpochDay: Long,
+            visitorCount: Int,
+            notes: String
+        ): Result<VisitPlan> = Result.failure(UnsupportedOperationException())
         override suspend fun deletePlan(planId: String): Result<Unit> = Result.success(Unit)
     }
 
     private class FakeReviewsRepo : ReviewsRepository {
         private val sample = listOf(
-            Review(id = "r1", placeId = "p1", userId = "1", authorName = "Test User", rating = 5.0, date = "now", content = "good"),
-            Review(id = "r2", placeId = "p1", userId = "other", authorName = "B", rating = 4.0, date = "now", content = "ok"),
-            Review(id = "r3", placeId = "p2", userId = "1", authorName = "Test User", rating = 5.0, date = "now", content = "great")
+            Review(id = "r1", placeId = "p1", userId = "1", authorName = "Test User", rating = 5.0, date = "now", content = "Bagus banget"),
+            Review(id = "r2", placeId = "p1", userId = "other", authorName = "B", rating = 4.0, date = "now", content = "Lumayan oke"),
+            Review(id = "r3", placeId = "p2", userId = "1", authorName = "Test User", rating = 5.0, date = "now", content = "Sangat seru!")
         )
 
         override fun getReviewsForPlace(placeId: String): Flow<List<Review>> = flowOf(sample)
@@ -259,7 +311,12 @@ class ProfileViewModelTest {
         override suspend fun submitReview(review: Review): Result<Review> = Result.success(review)
         override suspend fun updateReview(reviewId: String, rating: Double, content: String): Result<Review> =
             Result.success(sample.first().copy(rating = rating, content = content))
-
         override suspend fun deleteReview(reviewId: String): Result<Unit> = Result.success(Unit)
+        override suspend fun toggleHelpful(reviewId: String): Result<Boolean> = Result.success(true)
+        override suspend fun reportReview(
+            reviewId: String,
+            reason: ReviewReportReason,
+            details: String
+        ): Result<Unit> = Result.success(Unit)
     }
 }

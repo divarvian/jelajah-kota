@@ -1,5 +1,6 @@
 package com.arvian.jelajahkota.feature.auth
 
+import com.arvian.jelajahkota.core.domain.model.SignUpOutcome
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
 import kotlinx.coroutines.Dispatchers
@@ -100,12 +101,15 @@ class SignInViewModelTest {
             if (shouldFail) Result.failure(IllegalStateException("Kredensial salah"))
             else Result.success(User(id = "1", fullName = "Arvian", email = email))
 
-        override suspend fun signUp(fullName: String, email: String, password: String): Result<User> =
-            Result.success(User(id = "1", fullName = fullName, email = email))
+        override suspend fun signUp(fullName: String, email: String, password: String): Result<SignUpOutcome> =
+            Result.success(SignUpOutcome.SignedIn(User(id = "1", fullName = fullName, email = email)))
 
+        override suspend fun resendVerificationEmail(email: String): Result<Unit> = Result.success(Unit)
         override suspend fun sendPasswordResetEmail(email: String): Result<Unit> = Result.success(Unit)
         override suspend fun verifyOtp(email: String, otp: String): Result<Unit> = Result.success(Unit)
         override suspend fun resetPassword(email: String, newPassword: String): Result<Unit> = Result.success(Unit)
+        override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> = Result.success(Unit)
+        override suspend fun deleteAccount(): Result<Unit> = Result.success(Unit)
         override fun getCurrentUser(): Flow<User?> = flowOf(null)
         override suspend fun signOut(): Result<Unit> = Result.success(Unit)
     }

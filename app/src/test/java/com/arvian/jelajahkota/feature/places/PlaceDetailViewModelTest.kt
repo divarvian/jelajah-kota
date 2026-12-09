@@ -5,6 +5,7 @@ import com.arvian.jelajahkota.core.domain.model.CityDestination
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.Review
 import com.arvian.jelajahkota.core.domain.model.ReviewMetrics
+import com.arvian.jelajahkota.core.domain.model.ReviewReportReason
 import com.arvian.jelajahkota.core.domain.repository.FavoritesRepository
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.repository.ReviewsRepository
@@ -100,10 +101,10 @@ class PlaceDetailViewModelTest {
         override fun getFavoritePlaceIds(): Flow<Set<String>> = ids
         override fun getFavoritePlaces(): Flow<List<Place>> = flowOf(emptyList())
         override fun isFavorite(placeId: String): Flow<Boolean> = ids.map { placeId in it }
-        override suspend fun toggleFavorite(placeId: String): Boolean {
+        override suspend fun toggleFavorite(placeId: String): Result<Boolean> {
             val next = if (placeId in ids.value) ids.value - placeId else ids.value + placeId
             ids.value = next
-            return placeId in next
+            return Result.success(placeId in next)
         }
     }
 
@@ -129,5 +130,11 @@ class PlaceDetailViewModelTest {
             Result.success(review.copy(rating = rating, content = content))
 
         override suspend fun deleteReview(reviewId: String): Result<Unit> = Result.success(Unit)
+        override suspend fun toggleHelpful(reviewId: String): Result<Boolean> = Result.success(true)
+        override suspend fun reportReview(
+            reviewId: String,
+            reason: ReviewReportReason,
+            details: String
+        ): Result<Unit> = Result.success(Unit)
     }
 }

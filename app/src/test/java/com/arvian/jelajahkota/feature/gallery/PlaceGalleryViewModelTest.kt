@@ -23,14 +23,16 @@ class PlaceGalleryViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var sessionStore: UserSessionStore
+    private lateinit var galleryRepo: GalleryRepositoryImpl
     private lateinit var viewModel: PlaceGalleryViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         sessionStore = UserSessionStore(initialUser = UserSessionStore.DEFAULT_USER)
+        galleryRepo = GalleryRepositoryImpl(sessionStore)
         viewModel = PlaceGalleryViewModel(
-            galleryRepository = GalleryRepositoryImpl(sessionStore),
+            galleryRepository = galleryRepo,
             placesRepository = PlacesRepositoryImpl(),
             authRepository = AuthRepositoryImpl(sessionStore),
             placeId = "place_jodipan"
@@ -43,7 +45,7 @@ class PlaceGalleryViewModelTest {
     }
 
     @Test
-    fun `uploadPhoto validates bytes adds photo and owner can delete own photo only`() = runTest {
+    fun `uploadPhoto editCaption liveProfileSync and owner-only delete work properly`() = runTest {
         advanceUntilIdle()
         val initialCount = viewModel.uiState.value.photos.size
         assertTrue(initialCount >= 1)
@@ -64,15 +66,34 @@ class PlaceGalleryViewModelTest {
         assertEquals("Foto baru di Jodipan", uploaded.caption)
         assertEquals(UserSessionStore.DEFAULT_USER.id, uploaded.userId)
 
-        // Attempting to delete someone else's seeded photo fails
+        // Owner can edit caption and mark as edited
+        viewModel.updateCaption(uploaded.id, "Pagi cerah di jembatan kaca!")
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.editCaptionSuccess)
+        val edited = viewModel.uiState.value.photos.first { it.id == uploaded.id }
+        assertEquals("Pagi cerah di jembatan kaca!", edited.caption)
+        assertTrue(edited.isEdited)
+
+        // Live profile update propagates immediately to uploaded gallery photos
+        galleryRepo.syncUploaderProfile(uploaded.userId, "Nama Baru Live", "https://cdn.example.com/a.jpg")
+        advanceUntilIdle()
+        val synced = viewModel.uiState.value.photos.first { it.id == uploaded.id }
+        assertEquals("Nama Baru Live", synced.uploaderName)
+        assertEquals("https://cdn.example.com/a.jpg", synced.uploaderAvatarUrl)
+
+        // Non-owner cannot edit caption or delete someone else's seeded photo
         val someoneElses = viewModel.uiState.value.photos.last()
+        viewModel.updateCaption(someoneElses.id, "Hijack caption")
+        advanceUntilIdle()
+        assertNotNull(viewModel.uiState.value.dialogErrorMessage)
+
         viewModel.deletePhoto(someoneElses)
         advanceUntilIdle()
         assertNotNull(viewModel.uiState.value.errorMessage)
         assertEquals(initialCount + 1, viewModel.uiState.value.photos.size)
 
         // Deleting own uploaded photo succeeds
-        viewModel.deletePhoto(uploaded)
+        viewModel.deletePhoto(synced)
         advanceUntilIdle()
         assertEquals(initialCount, viewModel.uiState.value.photos.size)
     }

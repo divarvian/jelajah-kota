@@ -1,6 +1,8 @@
 package com.arvian.jelajahkota.core.data.repository
 
 import com.arvian.jelajahkota.core.domain.model.Review
+import com.arvian.jelajahkota.core.domain.model.ReviewReportReason
+import com.arvian.jelajahkota.core.domain.model.SignUpOutcome
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -9,6 +11,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 class RepositoriesIntegrationTest {
 
@@ -29,7 +32,7 @@ class RepositoriesIntegrationTest {
     }
 
     @Test
-    fun `plansRepository seed plan matches actual place id and details`() = runTest {
+    fun `plansRepository seed plan matches place and supports updatePlan`() = runTest {
         val placesRepo = PlacesRepositoryImpl()
         val plansRepo = PlansRepositoryImpl()
 
@@ -39,11 +42,39 @@ class RepositoriesIntegrationTest {
         assertNotNull(linkedPlace)
         assertEquals(linkedPlace?.name, firstPlan.placeName)
         assertEquals(linkedPlace?.imageResId, firstPlan.imageResId)
+
+        val newStart = LocalDate.now().plusDays(10)
+        val newEnd = newStart.plusDays(4)
+        val updated = plansRepo.updatePlan(
+            planId = firstPlan.id,
+            startEpochDay = newStart.toEpochDay(),
+            endEpochDay = newEnd.toEpochDay(),
+            visitorCount = 5,
+            notes = "Rombongan keluarga"
+        ).getOrThrow()
+        assertEquals(5, updated.durationDays)
+        assertEquals(5, updated.visitorCount)
+        assertEquals("Rombongan keluarga", updated.notes)
     }
 
     @Test
-    fun `reviewsRepository filters by placeId updates metrics and supports edit delete`() = runTest {
-        val repo = ReviewsRepositoryImpl()
+    fun `reviewsRepository enforces 1 user per place min length live author sync helpful and report`() = runTest {
+        val session = UserSessionStore()
+        val repo = ReviewsRepositoryImpl(session)
+
+        // Rejects too-short review (< 5 chars)
+        val tooShort = repo.submitReview(
+            Review(
+                id = "rev_short",
+                placeId = "place_bromo",
+                userId = "user_tester",
+                authorName = "Tester",
+                rating = 4.0,
+                date = "Baru saja",
+                content = "Ok"
+            )
+        )
+        assertTrue(tooShort.isFailure)
 
         val bromoBefore = repo.getReviewsForPlace("place_bromo").first()
         val result = repo.submitReview(
@@ -59,18 +90,47 @@ class RepositoriesIntegrationTest {
         )
         assertTrue(result.isSuccess)
 
+        // Rejects second review by same user on same place
+        val duplicate = repo.submitReview(
+            Review(
+                id = "rev_dup",
+                placeId = "place_bromo",
+                userId = "user_tester",
+                authorName = "Tester",
+                rating = 5.0,
+                date = "Baru saja",
+                content = "Mau spam ulasan kedua!"
+            )
+        )
+        assertTrue(duplicate.isFailure)
+
+        // Live author profile sync updates existing review name & avatar immediately
+        repo.syncAuthorProfile("user_tester", "Tester Renamed", "https://cdn.example.com/new.jpg")
+        val synced = repo.getReviewsByUser("user_tester").first().first()
+        assertEquals("Tester Renamed", synced.authorName)
+        assertEquals("https://cdn.example.com/new.jpg", synced.authorAvatarUrl)
+
         val bromoAfter = repo.getReviewsForPlace("place_bromo").first()
         val metricsAfter = repo.getReviewMetricsForPlace("place_bromo").first()
         assertEquals(bromoBefore.size + 1, bromoAfter.size)
         assertEquals(bromoAfter.size, metricsAfter.totalReviews)
         assertEquals(4.5, metricsAfter.overallRating, 0.01)
 
-        val byUser = repo.getReviewsByUser("user_tester").first()
-        assertEquals(1, byUser.size)
-
-        val updated = repo.updateReview("rev_new", 5.0, "Sunrise terbaik di Jawa Timur!")
-        assertTrue(updated.isSuccess)
+        // Update marks review as edited
+        val updated = repo.updateReview("rev_new", 5.0, "Sunrise terbaik di Jawa Timur!").getOrThrow()
+        assertTrue(updated.isEdited)
         assertEquals("Sunrise terbaik di Jawa Timur!", repo.getReviewsByUser("user_tester").first().first().content)
+
+        // Helpful toggle & report on another user's review
+        val otherReview = bromoBefore.first()
+        val helpfulOn = repo.toggleHelpful(otherReview.id).getOrThrow()
+        assertTrue(helpfulOn)
+        assertEquals(
+            otherReview.helpfulCount + 1,
+            repo.getReviewsForPlace("place_bromo").first().first { it.id == otherReview.id }.helpfulCount
+        )
+        assertTrue(repo.reportReview(otherReview.id, ReviewReportReason.SPAM, "Iklan").isSuccess)
+        assertTrue(repo.reportReview(otherReview.id, ReviewReportReason.SPAM, "Duplikat").isFailure)
 
         val deleted = repo.deleteReview("rev_new")
         assertTrue(deleted.isSuccess)
@@ -78,17 +138,16 @@ class RepositoriesIntegrationTest {
     }
 
     @Test
-    fun `authRepository and profileRepository start in Guest mode and share UserSessionStore`() = runTest {
+    fun `authRepository and profileRepository support signup outcome avatar remove and deleteAccount`() = runTest {
         val sessionStore = UserSessionStore()
         val authRepo = AuthRepositoryImpl(sessionStore)
         val profileRepo = ProfileRepositoryImpl(sessionStore)
 
-        // Starts cleanly as Guest (null)
         assertNull(authRepo.getCurrentUser().first())
         assertNull(profileRepo.getProfile().first())
 
-        val signUpResult = authRepo.signUp("Rina Wulandari", "rina@jelajahkota.id", "Secret123!")
-        assertTrue(signUpResult.isSuccess)
+        val signUpOutcome = authRepo.signUp("Rina Wulandari", "rina@jelajahkota.id", "Secret123!").getOrThrow()
+        assertTrue(signUpOutcome is SignUpOutcome.SignedIn)
         assertEquals("Rina Wulandari", profileRepo.getProfile().first()?.fullName)
 
         val updateResult = profileRepo.updateProfile(
@@ -105,13 +164,19 @@ class RepositoriesIntegrationTest {
         assertEquals("1999-04-12", profileRepo.getProfile().first()?.birthDate)
         assertEquals("female", profileRepo.getProfile().first()?.gender)
 
-        // 6-digit OTP validation
+        profileRepo.updateAvatar("https://cdn.example.com/rina.jpg").getOrThrow()
+        assertNotNull(profileRepo.getProfile().first()?.avatarUrl)
+        profileRepo.removeAvatar().getOrThrow()
+        assertNull(profileRepo.getProfile().first()?.avatarUrl)
+
+        assertTrue(authRepo.changePassword("WrongPass!", "NewSecret123!").isFailure)
+        assertTrue(authRepo.changePassword("Secret123!", "NewSecret123!").isSuccess)
+
         assertTrue(authRepo.verifyOtp("rina@jelajahkota.id", "1234").isFailure)
         assertTrue(authRepo.verifyOtp("rina@jelajahkota.id", "123456").isSuccess)
 
-        authRepo.signOut()
+        assertTrue(authRepo.deleteAccount().isSuccess)
         assertNull(authRepo.getCurrentUser().first())
-        assertNull(profileRepo.getProfile().first())
     }
 
     @Test
@@ -120,10 +185,10 @@ class RepositoriesIntegrationTest {
         val favRepo = FavoritesRepositoryImpl(placesRepo)
 
         assertFalse(favRepo.isFavorite("place_bromo").first())
-        assertTrue(favRepo.toggleFavorite("place_bromo"))
+        assertTrue(favRepo.toggleFavorite("place_bromo").getOrThrow())
         assertTrue(favRepo.isFavorite("place_bromo").first())
 
-        assertFalse(favRepo.toggleFavorite("place_bromo"))
+        assertFalse(favRepo.toggleFavorite("place_bromo").getOrThrow())
         assertFalse(favRepo.isFavorite("place_bromo").first())
     }
 }

@@ -40,12 +40,8 @@ class FakeUserPreferencesRepository : UserPreferencesRepository {
         settingsState.value = settingsState.value.copy(darkModeEnabled = enabled)
     }
 
-    override suspend fun setPushNotificationsEnabled(enabled: Boolean) {
-        settingsState.value = settingsState.value.copy(pushNotificationsEnabled = enabled)
-    }
-
-    override suspend fun setEmailNotificationsEnabled(enabled: Boolean) {
-        settingsState.value = settingsState.value.copy(emailNotificationsEnabled = enabled)
+    override suspend fun setPlanRemindersEnabled(enabled: Boolean) {
+        settingsState.value = settingsState.value.copy(planRemindersEnabled = enabled)
     }
 
     override fun getRememberedEmail(): Flow<String?> = rememberedEmailState

@@ -19,11 +19,13 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.temporal.ChronoUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlansViewModelTest {
@@ -132,14 +134,14 @@ class PlansViewModelTest {
     }
 
     @Test
-    fun `increment decrement and deletePlan work properly`() = runTest {
+    fun `updatePlan filterTabs and deletePlan surface actionMessage properly`() = runTest {
         viewModel.decrementVisitors()
         assertEquals(1, viewModel.uiState.value.visitorCount)
         viewModel.decrementVisitors()
         assertEquals(1, viewModel.uiState.value.visitorCount)
 
-        val plan = VisitPlan(
-            id = "plan_test",
+        val upcomingPlan = VisitPlan(
+            id = "plan_upcoming",
             placeId = "place_jodipan",
             placeName = "Kampung Jodipan",
             placeLocation = "Malang",
@@ -147,15 +149,57 @@ class PlansViewModelTest {
             startDate = "Sel, 24 Nov 2026",
             endDate = "Kam, 26 Nov 2026",
             durationDays = 3,
-            visitorCount = 2
+            visitorCount = 2,
+            startEpochDay = fixedToday.toEpochDay(),
+            endEpochDay = fixedToday.plusDays(2).toEpochDay()
         )
-        fakePlansRepository.savePlan(plan)
+        val pastPlan = upcomingPlan.copy(
+            id = "plan_past",
+            startEpochDay = fixedToday.minusDays(5).toEpochDay(),
+            endEpochDay = fixedToday.minusDays(3).toEpochDay()
+        )
+        fakePlansRepository.savePlan(upcomingPlan)
+        fakePlansRepository.savePlan(pastPlan)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(1, viewModel.uiState.value.upcomingPlans.size)
+        assertEquals(1, viewModel.uiState.value.completedPlans.size)
+        assertEquals(1, viewModel.uiState.value.filteredPlans.size)
+
+        viewModel.selectFilter(PlanFilterTab.COMPLETED)
+        assertEquals("plan_past", viewModel.uiState.value.filteredPlans.first().id)
+
+        // Reject invalid date order on update
+        viewModel.updatePlan(
+            planId = "plan_upcoming",
+            startEpochDay = fixedToday.plusDays(5).toEpochDay(),
+            endEpochDay = fixedToday.plusDays(2).toEpochDay(),
+            visitorCount = 4,
+            notes = "Invalid"
+        )
+        assertNotNull(viewModel.uiState.value.dialogErrorMessage)
+        assertFalse(viewModel.uiState.value.editSuccess)
+
+        // Valid update succeeds
+        viewModel.updatePlan(
+            planId = "plan_upcoming",
+            startEpochDay = fixedToday.plusDays(2).toEpochDay(),
+            endEpochDay = fixedToday.plusDays(5).toEpochDay(),
+            visitorCount = 6,
+            notes = "Diperbarui"
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.editSuccess)
+        val edited = fakePlansRepository.plansFlow.value.first { it.id == "plan_upcoming" }
+        assertEquals(6, edited.visitorCount)
+        assertEquals(4, edited.durationDays)
+        assertEquals("Diperbarui", edited.notes)
+
+        // Delete surfaces confirmation message
+        viewModel.deletePlan("plan_upcoming")
         testDispatcher.scheduler.advanceUntilIdle()
         assertEquals(1, viewModel.uiState.value.savedPlans.size)
-
-        viewModel.deletePlan("plan_test")
-        testDispatcher.scheduler.advanceUntilIdle()
-        assertEquals(0, viewModel.uiState.value.savedPlans.size)
+        assertEquals("Rencana kunjungan berhasil dihapus.", viewModel.uiState.value.actionMessage)
     }
 
     private class FakePlansRepository : PlansRepository {
@@ -167,6 +211,31 @@ class PlansViewModelTest {
         override suspend fun savePlan(plan: VisitPlan): Result<VisitPlan> {
             plansFlow.value = listOf(plan) + plansFlow.value.filterNot { it.id == plan.id }
             return Result.success(plan)
+        }
+
+        override suspend fun updatePlan(
+            planId: String,
+            startEpochDay: Long,
+            endEpochDay: Long,
+            visitorCount: Int,
+            notes: String
+        ): Result<VisitPlan> {
+            val s = LocalDate.ofEpochDay(startEpochDay)
+            val e = LocalDate.ofEpochDay(endEpochDay)
+            val dur = (ChronoUnit.DAYS.between(s, e).toInt() + 1).coerceAtLeast(1)
+            var updated: VisitPlan? = null
+            plansFlow.value = plansFlow.value.map { existing ->
+                if (existing.id == planId) {
+                    existing.copy(
+                        startEpochDay = startEpochDay,
+                        endEpochDay = endEpochDay,
+                        durationDays = dur,
+                        visitorCount = visitorCount,
+                        notes = notes
+                    ).also { updated = it }
+                } else existing
+            }
+            return updated?.let { Result.success(it) } ?: Result.failure(NoSuchElementException())
         }
 
         override suspend fun deletePlan(planId: String): Result<Unit> {
