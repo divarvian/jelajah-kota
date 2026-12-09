@@ -1,39 +1,82 @@
 -- =============================================================================
--- pgTAP Tests: Schema, Constraints, Live Triggers, Grants & Row-Level Security
+-- pgTAP Tests: 3NF Schema, Constraints, Live Triggers, Column Grants & RLS
 -- Run locally with: supabase test db
 -- =============================================================================
 begin;
-select plan(22);
+select plan(44);
 
 -- 1. Core tables exist
 select has_table('public', 'profiles', 'profiles table exists');
+select has_table('public', 'public_profiles', 'public_profiles table exists');
 select has_table('public', 'cities', 'cities table exists');
 select has_table('public', 'categories', 'categories table exists');
 select has_table('public', 'places', 'places table exists');
 select has_table('public', 'reviews', 'reviews table exists');
+select has_table('public', 'review_helpful_votes', 'review_helpful_votes table exists');
+select has_table('public', 'review_reports', 'review_reports table exists');
 select has_table('public', 'favorites', 'favorites table exists');
 select has_table('public', 'visit_plans', 'visit_plans table exists');
 select has_table('public', 'visitor_photos', 'visitor_photos table exists');
 
--- 2. RLS enabled on all public tables
+-- 2. Denormalized duplicate columns removed (3NF verification)
+select hasnt_column('public', 'reviews', 'author_name', 'reviews no longer duplicates author_name');
+select hasnt_column('public', 'reviews', 'author_avatar_url', 'reviews no longer duplicates author_avatar_url');
+select hasnt_column('public', 'visitor_photos', 'uploader_name', 'visitor_photos no longer duplicates uploader_name');
+select hasnt_column('public', 'visit_plans', 'place_name', 'visit_plans no longer duplicates place_name');
+select hasnt_column('public', 'places', 'city_name', 'places no longer duplicates city_name');
+
+-- 3. RLS enabled on all public tables & SECURITY DEFINER triggers locked down
 select is(
     (select count(*)::int from pg_tables where schemaname = 'public' and rowsecurity = false),
     0,
     'RLS is enabled on all tables in public schema'
 );
+select is(
+    (
+        select count(*)::int
+        from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public'
+          and p.prosecdef = true
+          and has_function_privilege('anon', p.oid, 'EXECUTE')
+    ),
+    0,
+    'anon cannot execute any SECURITY DEFINER function in public schema'
+);
+select is(
+    (
+        select count(*)::int
+        from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public'
+          and p.prosecdef = true
+          and has_function_privilege('authenticated', p.oid, 'EXECUTE')
+    ),
+    0,
+    'authenticated cannot execute any SECURITY DEFINER function in public schema'
+);
 
--- 3. Seeded users for ownership & constraint tests
+-- 4. Seeded users + unpublished test place
 insert into auth.users (id, email, raw_user_meta_data, aud, role)
 values
     ('11111111-1111-1111-1111-111111111111', 'user_a@jelajahkota.id', '{"full_name":"User A"}'::jsonb, 'authenticated', 'authenticated'),
     ('22222222-2222-2222-2222-222222222222', 'user_b@jelajahkota.id', '{"full_name":"User B"}'::jsonb, 'authenticated', 'authenticated')
 on conflict (id) do nothing;
 
--- 3b. Profile schema constraints reject invalid gender, phone, and future birth_date
+insert into public.places (id, city_id, category_id, name, location, is_published)
+values ('place_hidden', 'malang', 'cat_city', 'Hidden Draft', 'Malang', false)
+on conflict (id) do update set is_published = false;
+
+-- 4b. Profile defaults, public_profiles sync, and CHECK constraints
 select is(
     (select city from public.profiles where id = '11111111-1111-1111-1111-111111111111'),
     '',
     'new profile does not force a default city at signup'
+);
+select is(
+    (select full_name from public.public_profiles where id = '11111111-1111-1111-1111-111111111111'),
+    'User A',
+    'trigger automatically populates public_profiles on signup'
 );
 select throws_ok(
     $$update public.profiles set gender = 'invalid_value' where id = '11111111-1111-1111-1111-111111111111'$$,
@@ -54,11 +97,21 @@ select throws_ok(
     'profiles rejects future birth_date'
 );
 
--- 4. Anon can read published places, cannot insert places or read private visit_plans
+-- 5. Anon can read published places & public_profiles, never PII profiles or private visit_plans
 set local role anon;
 select ok(
     (select count(*) >= 5 from public.places),
     'anon can read published Malang places'
+);
+select ok(
+    (select count(*) >= 2 from public.public_profiles),
+    'anon can read non-PII public_profiles'
+);
+select throws_ok(
+    $$select * from public.profiles$$,
+    '42501',
+    null,
+    'anon cannot read private PII profiles table'
 );
 select throws_ok(
     $$insert into public.places (id, city_id, category_id, name, location) values ('hack', 'malang', 'cat_city', 'Hack', 'Malang')$$,
@@ -74,18 +127,72 @@ select throws_ok(
 );
 reset role;
 
--- 5. User A can insert own favorite, plan, and review (and live trigger syncs place rating/count)
+-- 6. User A ownership, protected email column, live profile sync, 1 review per place, min 5 chars
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', true);
+
+select throws_ok(
+    $$update public.profiles set email = 'spoofed@evil.test' where id = '11111111-1111-1111-1111-111111111111'$$,
+    '42501',
+    null,
+    'authenticated user cannot directly modify profiles.email column'
+);
+
+update public.profiles set full_name = 'Arvian Live' where id = '11111111-1111-1111-1111-111111111111';
+select is(
+    (select full_name from public.public_profiles where id = '11111111-1111-1111-1111-111111111111'),
+    'Arvian Live',
+    'updating profiles.full_name automatically syncs public_profiles'
+);
 
 insert into public.favorites (user_id, place_id)
 values ('11111111-1111-1111-1111-111111111111', 'place_jodipan');
 
-insert into public.visit_plans (user_id, place_id, place_name, place_location, start_date, end_date, visitor_count, notes)
-values ('11111111-1111-1111-1111-111111111111', 'place_jodipan', 'Kampung Warna-Warni Jodipan', 'Kota Malang', '2026-12-01', '2026-12-02', 2, 'Pagi hari');
+insert into public.visit_plans (user_id, place_id, start_date, end_date, visitor_count, notes)
+values ('11111111-1111-1111-1111-111111111111', 'place_jodipan', '2026-12-20', '2026-12-21', 2, 'Pagi hari');
 
-insert into public.reviews (id, place_id, user_id, author_name, rating, content)
-values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'place_jodipan', '11111111-1111-1111-1111-111111111111', 'User A', 5.0, 'Sangat keren!');
+select throws_ok(
+    $$insert into public.reviews (place_id, user_id, rating, content)
+      values ('place_jodipan', '11111111-1111-1111-1111-111111111111', 5.0, 'Ok')$$,
+    '23514',
+    null,
+    'reviews rejects content shorter than 5 characters'
+);
+
+select throws_ok(
+    $$insert into public.reviews (place_id, user_id, rating, content)
+      values ('place_hidden', '11111111-1111-1111-1111-111111111111', 5.0, 'Coba komen hidden place')$$,
+    '42501',
+    null,
+    'RLS rejects reviews on unpublished places'
+);
+
+insert into public.reviews (id, place_id, user_id, rating, content)
+values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'place_jodipan', '11111111-1111-1111-1111-111111111111', 5.0, 'Sangat keren sekali!');
+
+select throws_ok(
+    $$insert into public.reviews (place_id, user_id, rating, content)
+      values ('place_jodipan', '11111111-1111-1111-1111-111111111111', 4.0, 'Spam review kedua!')$$,
+    '23505',
+    null,
+    'enforces 1 user = 1 review per destination'
+);
+
+select throws_ok(
+    $$insert into public.review_helpful_votes (review_id, user_id)
+      values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '11111111-1111-1111-1111-111111111111')$$,
+    '42501',
+    null,
+    'user cannot mark own review as helpful'
+);
+
+select throws_ok(
+    $$insert into public.review_reports (review_id, reporter_id, reason)
+      values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '11111111-1111-1111-1111-111111111111', 'spam')$$,
+    '42501',
+    null,
+    'user cannot report own review'
+);
 
 select is((select count(*)::int from public.favorites), 1, 'User A sees own favorite');
 select is(
@@ -99,17 +206,37 @@ select is(
     'review insert trigger updates places.rating live'
 );
 
--- 6. User B cannot see User A private favorites/plans and cannot update/delete User A review
+-- 7. User B isolation, helpful vote trigger, and report privacy
 select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
 
 select is((select count(*)::int from public.favorites), 0, 'User B cannot read User A favorites');
 select is((select count(*)::int from public.visit_plans), 0, 'User B cannot read User A visit plans');
 
-update public.reviews set content = 'Hijacked!' where id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+insert into public.review_helpful_votes (review_id, user_id)
+values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '22222222-2222-2222-2222-222222222222');
+
+select is(
+    (select helpful_count from public.reviews where id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
+    1,
+    'helpful vote trigger increments reviews.helpful_count live'
+);
+
+insert into public.review_reports (review_id, reporter_id, reason, details)
+values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '22222222-2222-2222-2222-222222222222', 'spam', 'Contoh laporan');
+
+update public.reviews set content = 'Hijacked review!' where id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 select is(
     (select content from public.reviews where id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
-    'Sangat keren!',
+    'Sangat keren sekali!',
     'User B cannot update User A review'
+);
+
+-- User A cannot peek at User B moderation report
+select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', true);
+select is(
+    (select count(*)::int from public.review_reports),
+    0,
+    'User A cannot read User B moderation reports'
 );
 
 select * from finish();
