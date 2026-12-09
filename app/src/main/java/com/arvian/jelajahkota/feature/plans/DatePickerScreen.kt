@@ -318,7 +318,7 @@ fun DatePickerScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Ketuk satu tanggal untuk kunjungan 1 hari, atau ketuk tanggal kedua untuk memilih rentang beberapa hari.",
+                        text = "Ketuk satu tanggal, atau pilih tanggal kedua untuk rentang hari.",
                         fontFamily = Lato,
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
@@ -330,7 +330,7 @@ fun DatePickerScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             JelajahKotaPrimaryButton(
-                text = "Lanjutkan ke Konfirmasi Rencana",
+                text = "Lanjutkan",
                 onClick = onConfirmClick
             )
 

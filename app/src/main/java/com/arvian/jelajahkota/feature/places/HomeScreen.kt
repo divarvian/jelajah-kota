@@ -7,8 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,20 +23,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -119,7 +117,7 @@ fun HomeRoute(
     val scrollState = rememberScrollState()
     val lifecycleOwner = LocalLifecycleOwner.current
     var showRemindersSheet by rememberSaveable { mutableStateOf(false) }
-    var showQuickFilterSheet by rememberSaveable { mutableStateOf(false) }
+    var showCityPickerSheet by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -163,12 +161,20 @@ fun HomeRoute(
                 true
             )
         },
-        onFilterClick = { showQuickFilterSheet = true },
-        onCityClick = { city -> viewModel.onCitySelected(city.name) },
-        onClearCity = { viewModel.onCitySelected(null) },
+        onLocationClick = { showCityPickerSheet = true },
+        onCityExploreClick = { city ->
+            onNavigateToExplore(
+                "",
+                city.name,
+                null,
+                null,
+                false
+            )
+        },
         onCategoryClick = viewModel::onCategorySelected,
         onClearFilters = viewModel::onClearFilters,
         onPlaceClick = { place -> onNavigateToPlaceDetail(place.id) },
+        onUpcomingPlanClick = onNavigateToPlans,
         onSeeAllPopularClick = {
             onNavigateToExplore(
                 "",
@@ -178,8 +184,19 @@ fun HomeRoute(
                 false
             )
         },
-        onExploreAllClick = {
-            onNavigateToExplore("", null, null, null, false)
+        onSeeAllRecommendedClick = {
+            val sortName = if (uiState.userLocation != null) {
+                ExploreSortOption.NEAREST.name
+            } else {
+                ExploreSortOption.RATING_DESC.name
+            }
+            onNavigateToExplore(
+                "",
+                uiState.selectedCityName,
+                uiState.selectedCategoryName,
+                sortName,
+                false
+            )
         },
         onProfileClick = onNavigateToProfile,
         onNotificationClick = {
@@ -191,16 +208,17 @@ fun HomeRoute(
         modifier = modifier
     )
 
-    if (showQuickFilterSheet) {
-        QuickFilterBottomSheet(
-            cities = uiState.activeCities.map { it.name },
-            categories = uiState.categories.map { it.name },
-            initialCity = uiState.selectedCityName,
-            initialCategory = uiState.selectedCategoryName,
-            onDismiss = { showQuickFilterSheet = false },
-            onApply = { city, category, sortOption ->
-                showQuickFilterSheet = false
-                onNavigateToExplore("", city, category, sortOption.name, false)
+    if (showCityPickerSheet) {
+        CityPickerBottomSheet(
+            cities = uiState.activeCities,
+            placeCountByCity = uiState.placeCountByCity,
+            totalPlacesCount = uiState.allPlaces.size,
+            selectedCityName = uiState.selectedCityName,
+            detectedCityName = uiState.detectedCityName,
+            onDismiss = { showCityPickerSheet = false },
+            onSelectCity = { selectedCity ->
+                showCityPickerSheet = false
+                viewModel.setSelectedCity(selectedCity)
             }
         )
     }
@@ -236,22 +254,27 @@ fun HomeRoute(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QuickFilterBottomSheet(
-    cities: List<String>,
-    categories: List<String>,
-    initialCity: String?,
-    initialCategory: String?,
+private fun CityPickerBottomSheet(
+    cities: List<CityDestination>,
+    placeCountByCity: Map<String, Int>,
+    totalPlacesCount: Int,
+    selectedCityName: String?,
+    detectedCityName: String?,
     onDismiss: () -> Unit,
-    onApply: (city: String?, category: String?, sortOption: ExploreSortOption) -> Unit
+    onSelectCity: (String?) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var draftCity by rememberSaveable { mutableStateOf(initialCity) }
-    var draftCategory by rememberSaveable { mutableStateOf(initialCategory) }
-    var draftSortName by rememberSaveable { mutableStateOf(ExploreSortOption.POPULAR.name) }
-    val draftSort = runCatching { ExploreSortOption.valueOf(draftSortName) }
-        .getOrDefault(ExploreSortOption.POPULAR)
+    val matchedDetectedCity = remember(detectedCityName, cities) {
+        val raw = detectedCityName?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return@remember null
+        val cleaned = raw.removePrefix("kota ").removePrefix("kab. ").removePrefix("kabupaten ").trim()
+        cities.firstOrNull { city ->
+            val nameLower = city.name.lowercase()
+            val nameClean = nameLower.removePrefix("kota ").removePrefix("kab. ").removePrefix("kabupaten ").trim()
+            nameLower == raw || nameClean == cleaned || nameLower.contains(cleaned) || raw.contains(nameClean)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -265,143 +288,223 @@ private fun QuickFilterBottomSheet(
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Filter & Urutkan",
-                    fontFamily = JosefinSans,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    color = colorScheme.onSurface
-                )
-                TextButton(
-                    onClick = {
-                        draftCity = null
-                        draftCategory = null
-                        draftSortName = ExploreSortOption.POPULAR.name
-                    }
-                ) {
-                    Text(
-                        text = "Reset",
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.primary
-                    )
-                }
-            }
+            Text(
+                text = "Pilih Wilayah",
+                fontFamily = JosefinSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                color = colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Tampilkan destinasi di wilayah pilihanmu",
+                fontFamily = Lato,
+                fontSize = 13.sp,
+                color = colorScheme.onSurfaceVariant
+            )
 
-            if (cities.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Kota / Wilayah",
-                    fontFamily = Lato,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    FilterChip(
-                        selected = draftCity == null,
-                        onClick = { draftCity = null },
-                        label = { Text("Semua Kota", fontFamily = Lato, fontSize = 12.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colorScheme.primaryContainer,
-                            selectedLabelColor = colorScheme.onPrimaryContainer
-                        )
-                    )
-                    cities.forEach { city ->
-                        val selected = draftCity.equals(city, ignoreCase = true)
-                        FilterChip(
-                            selected = selected,
-                            onClick = { draftCity = if (selected) null else city },
-                            label = { Text(city, fontFamily = Lato, fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colorScheme.primaryContainer,
-                                selectedLabelColor = colorScheme.onPrimaryContainer
-                            )
-                        )
-                    }
-                }
-            }
-
-            if (categories.isNotEmpty()) {
+            if (!detectedCityName.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = "Kategori Wisata",
-                    fontFamily = Lato,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                val isDetectedActive = matchedDetectedCity != null &&
+                    selectedCityName.equals(matchedDetectedCity.name, ignoreCase = true)
+                Surface(
+                    onClick = {
+                        if (matchedDetectedCity != null) {
+                            onSelectCity(matchedDetectedCity.name)
+                        } else {
+                            onSelectCity(null)
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(
+                        width = if (isDetectedActive) 1.5.dp else 1.dp,
+                        color = if (isDetectedActive) colorScheme.primary else colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    FilterChip(
-                        selected = draftCategory == null,
-                        onClick = { draftCategory = null },
-                        label = { Text("Semua", fontFamily = Lato, fontSize = 12.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colorScheme.primaryContainer,
-                            selectedLabelColor = colorScheme.onPrimaryContainer
-                        )
-                    )
-                    categories.forEach { category ->
-                        val selected = draftCategory.equals(category, ignoreCase = true)
-                        FilterChip(
-                            selected = selected,
-                            onClick = { draftCategory = if (selected) null else category },
-                            label = { Text(category, fontFamily = Lato, fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colorScheme.primaryContainer,
-                                selectedLabelColor = colorScheme.onPrimaryContainer
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.primary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MyLocation,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
                             )
-                        )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Lokasimu sekarang",
+                                fontFamily = Lato,
+                                fontSize = 11.sp,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = detectedCityName,
+                                fontFamily = Lato,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (matchedDetectedCity != null) {
+                                    "Ketuk untuk melihat destinasi di ${matchedDetectedCity.name}"
+                                } else {
+                                    "Menampilkan jarak terdekat dari posisimu"
+                                },
+                                fontFamily = Lato,
+                                fontSize = 11.sp,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isDetectedActive) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Terpilih",
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "Urutkan Berdasarkan",
-                fontFamily = Lato,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+
+            val allSelected = selectedCityName.isNullOrBlank()
+            Surface(
+                onClick = { onSelectCity(null) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (allSelected) colorScheme.primaryContainer.copy(alpha = 0.65f) else colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    width = if (allSelected) 1.5.dp else 1.dp,
+                    color = if (allSelected) colorScheme.primary else colorScheme.outlineVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                ExploreSortOption.entries.forEach { option ->
-                    val selected = draftSort == option
-                    FilterChip(
-                        selected = selected,
-                        onClick = { draftSortName = option.name },
-                        label = { Text(option.label, fontFamily = Lato, fontSize = 12.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colorScheme.primaryContainer,
-                            selectedLabelColor = colorScheme.onPrimaryContainer
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Explore,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
-                    )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Semua Wilayah",
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = colorScheme.onSurface
+                        )
+                        if (totalPlacesCount > 0) {
+                            Text(
+                                text = "$totalPlacesCount destinasi",
+                                fontFamily = Lato,
+                                fontSize = 12.sp,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (allSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Terpilih",
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
-
-            JelajahKotaPrimaryButton(
-                text = "Terapkan ke Eksplorasi",
-                onClick = { onApply(draftCity, draftCategory, draftSort) }
-            )
+            if (cities.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    cities.forEach { city ->
+                        val isSelected = selectedCityName.equals(city.name, ignoreCase = true)
+                        val count = placeCountByCity[city.name.lowercase()] ?: 0
+                        Surface(
+                            onClick = { onSelectCity(city.name) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) {
+                                colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            } else {
+                                colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) colorScheme.primary else colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                JelajahKotaAsyncImage(
+                                    imageUrl = city.imageUrl,
+                                    fallbackResId = city.imageResId,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = city.name,
+                                        fontFamily = Lato,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = colorScheme.onSurface
+                                    )
+                                    if (count > 0) {
+                                        Text(
+                                            text = "$count tempat",
+                                            fontFamily = Lato,
+                                            fontSize = 12.sp,
+                                            color = colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Terpilih",
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -615,7 +718,7 @@ private fun UpcomingRemindersBottomSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${plan.startDate} • ${plan.visitorCount} org",
+                                        text = "${plan.startDate}, ${plan.visitorCount} orang",
                                         fontFamily = Lato,
                                         fontSize = 12.sp,
                                         color = colorScheme.onSurfaceVariant,
@@ -656,14 +759,14 @@ private fun UpcomingRemindersBottomSheet(
 fun HomeScreen(
     uiState: HomeUiState,
     onSearchClick: () -> Unit,
-    onFilterClick: () -> Unit,
-    onCityClick: (CityDestination) -> Unit,
-    onClearCity: () -> Unit,
+    onLocationClick: () -> Unit,
+    onCityExploreClick: (CityDestination) -> Unit,
     onCategoryClick: (String?) -> Unit,
     onClearFilters: () -> Unit,
     onPlaceClick: (Place) -> Unit,
+    onUpcomingPlanClick: () -> Unit,
     onSeeAllPopularClick: () -> Unit,
-    onExploreAllClick: () -> Unit,
+    onSeeAllRecommendedClick: () -> Unit,
     onProfileClick: () -> Unit,
     onNotificationClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -701,20 +804,15 @@ fun HomeScreen(
             HomeTopBar(
                 user = uiState.user,
                 unreadNotificationsCount = uiState.unreadNotificationsCount,
-                activeLocationLabel = uiState.selectedCityName
-                    ?: uiState.user?.city?.takeIf { it.isNotBlank() }
-                    ?: "Malang Raya & Sekitarnya",
+                selectedCityName = uiState.selectedCityName,
                 onProfileClick = onProfileClick,
+                onLocationClick = onLocationClick,
                 onNotificationClick = onNotificationClick
             )
 
             HomeHeadline()
 
-            HomeSearchBar(
-                onSearchClick = onSearchClick,
-                onFilterClick = onFilterClick,
-                activeFilterCount = uiState.activeFilterCount
-            )
+            HomeSearchBar(onSearchClick = onSearchClick)
 
             if (uiState.categories.isNotEmpty()) {
                 CategorySection(
@@ -724,55 +822,13 @@ fun HomeScreen(
                 )
             }
 
-            if (uiState.hasActiveFilter) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    uiState.selectedCityName?.let { city ->
-                        InputChip(
-                            selected = true,
-                            onClick = onClearCity,
-                            label = { Text(city, fontFamily = Lato, fontSize = 12.sp) },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Hapus filter kota $city",
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        )
-                    }
-                    uiState.selectedCategoryName?.let { category ->
-                        InputChip(
-                            selected = true,
-                            onClick = { onCategoryClick(null) },
-                            label = { Text(category, fontFamily = Lato, fontSize = 12.sp) },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Hapus filter kategori $category",
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        )
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    TextButton(
-                        onClick = onClearFilters,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "Reset",
-                            fontFamily = Lato,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = colorScheme.primary
-                        )
-                    }
+            uiState.nearestUpcomingPlan?.let { upcomingPlan ->
+                if (uiState.user != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    UpcomingPlanBanner(
+                        plan = upcomingPlan,
+                        onClick = onUpcomingPlanClick
+                    )
                 }
             }
 
@@ -802,7 +858,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Periksa koneksi internet Anda lalu muat ulang katalog destinasi.",
+                        text = "Periksa koneksi internetmu lalu muat ulang katalog destinasi.",
                         fontFamily = Lato,
                         fontSize = 13.sp,
                         color = colorScheme.onSurfaceVariant,
@@ -836,7 +892,7 @@ fun HomeScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -848,31 +904,28 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         JelajahKotaOutlinedButton(
-                            text = "Reset Filter Beranda",
+                            text = "Reset Filter",
                             onClick = onClearFilters
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                if (uiState.activeCities.isNotEmpty()) {
+                if (uiState.selectedCityName.isNullOrBlank() && uiState.activeCities.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
                     CitySelectorSection(
                         cities = uiState.activeCities,
                         placeCountByCity = uiState.placeCountByCity,
-                        selectedCityName = uiState.selectedCityName,
-                        onCityClick = onCityClick,
-                        onClearCity = onClearCity
+                        onCityClick = onCityExploreClick
                     )
                 }
 
                 if (uiState.recommendedPlaces.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     HomeRecommendedSection(
                         places = uiState.recommendedPlaces,
                         userLocation = uiState.userLocation,
                         onPlaceClick = onPlaceClick,
-                        onExploreAllClick = onExploreAllClick
+                        onSeeAllClick = onSeeAllRecommendedClick
                     )
                 }
             }
@@ -883,11 +936,111 @@ fun HomeScreen(
 }
 
 @Composable
+private fun UpcomingPlanBanner(
+    plan: VisitPlan,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val today = remember { LocalDate.now() }
+    val status = plan.statusOn(today)
+    val days = plan.daysUntilStart(today)
+    val countdownLabel = when {
+        status == VisitPlanStatus.ONGOING -> "Hari ini"
+        days == 0L -> "Hari ini"
+        days == 1L -> "Besok"
+        else -> "$days hari lagi"
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = colorScheme.primaryContainer.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.22f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(colorScheme.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CalendarMonth,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Jadwal terdekat",
+                    fontFamily = Lato,
+                    fontSize = 11.sp,
+                    color = colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                )
+                Text(
+                    text = plan.placeName,
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${plan.startDate}, ${plan.visitorCount} orang",
+                    fontFamily = Lato,
+                    fontSize = 11.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = colorScheme.primary
+            ) {
+                Text(
+                    text = countdownLabel,
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    color = colorScheme.onPrimary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun HomeRecommendedSection(
     places: List<Place>,
     userLocation: UserCoordinates?,
     onPlaceClick: (Place) -> Unit,
-    onExploreAllClick: () -> Unit
+    onSeeAllClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
@@ -896,15 +1049,35 @@ private fun HomeRecommendedSection(
             .fillMaxWidth()
             .padding(horizontal = 24.dp)
     ) {
-        Text(
-            text = if (userLocation != null) "Rekomendasi Terdekat" else "Rekomendasi Untukmu",
-            fontFamily = Lato,
-            fontWeight = FontWeight.Bold,
-            fontSize = 18.sp,
-            color = colorScheme.onBackground
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (userLocation != null) "Rekomendasi Terdekat" else "Rekomendasi Untukmu",
+                fontFamily = Lato,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                color = colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
+            )
 
-        Spacer(modifier = Modifier.height(10.dp))
+            TextButton(
+                onClick = onSeeAllClick,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "Lihat Semua",
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = colorScheme.primary
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             places.forEach { place ->
@@ -918,13 +1091,6 @@ private fun HomeRecommendedSection(
                 )
             }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        JelajahKotaOutlinedButton(
-            text = "Jelajahi Semua di Eksplorasi",
-            onClick = onExploreAllClick
-        )
     }
 }
 
@@ -1011,7 +1177,10 @@ private fun HomeCompactPlaceCard(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.LocationOn,
                         contentDescription = null,
@@ -1020,19 +1189,25 @@ private fun HomeCompactPlaceCard(
                     )
                     Spacer(modifier = Modifier.width(3.dp))
                     Text(
-                        text = buildString {
-                            append(place.city)
-                            if (!distanceLabel.isNullOrBlank()) {
-                                append(" • ")
-                                append(distanceLabel)
-                            }
-                        },
+                        text = place.city,
                         fontFamily = Lato,
                         fontSize = 11.sp,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    if (!distanceLabel.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = distanceLabel,
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(5.dp))
@@ -1088,14 +1263,14 @@ private fun HomeScreenPreview() {
                 )
             ),
             onSearchClick = {},
-            onFilterClick = {},
-            onCityClick = {},
-            onClearCity = {},
+            onLocationClick = {},
+            onCityExploreClick = {},
             onCategoryClick = {},
             onClearFilters = {},
             onPlaceClick = {},
+            onUpcomingPlanClick = {},
             onSeeAllPopularClick = {},
-            onExploreAllClick = {},
+            onSeeAllRecommendedClick = {},
             onProfileClick = {},
             onNotificationClick = {}
         )

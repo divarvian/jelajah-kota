@@ -68,7 +68,7 @@ class FavoritesViewModel(
                     _uiState.update {
                         it.copy(
                             errorMessage = error.message
-                                ?: "Gagal memperbarui daftar favorit. Periksa koneksi internet Anda."
+                                ?: "Gagal memperbarui daftar favorit. Periksa koneksi internetmu."
                         )
                     }
                 }

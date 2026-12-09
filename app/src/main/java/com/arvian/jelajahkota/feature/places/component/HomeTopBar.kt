@@ -1,20 +1,23 @@
 package com.arvian.jelajahkota.feature.places.component
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.Icon
@@ -41,77 +44,112 @@ fun HomeTopBar(
     user: User?,
     unreadNotificationsCount: Int,
     onProfileClick: () -> Unit,
+    onLocationClick: () -> Unit,
     onNotificationClick: () -> Unit,
     modifier: Modifier = Modifier,
-    activeLocationLabel: String = "Malang Raya"
+    selectedCityName: String? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val displayName = user?.fullName?.ifBlank { "Penjelajah" } ?: "Penjelajah"
+    val isCityFiltered = !selectedCityName.isNullOrBlank()
+    val locationLabel = selectedCityName?.takeIf { it.isNotBlank() } ?: "Semua Wilayah"
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
+            .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .clickable(role = Role.Button, onClick = onProfileClick)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = "Buka profil $displayName, wilayah $activeLocationLabel"
-                }
-                .padding(vertical = 4.dp, horizontal = 2.dp),
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            JelajahKotaUserAvatar(
-                avatarUrl = user?.avatarUrl,
-                fullName = user?.fullName,
-                size = 44.dp,
-                contentDescription = null
-            )
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onProfileClick)
+                    .semantics { contentDescription = "Buka profil $displayName" },
+                contentAlignment = Alignment.Center
+            ) {
+                JelajahKotaUserAvatar(
+                    avatarUrl = user?.avatarUrl,
+                    fullName = user?.fullName,
+                    size = 44.dp,
+                    contentDescription = null
+                )
+            }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClick = onProfileClick)
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "Hai, ",
                         fontFamily = Lato,
                         fontWeight = FontWeight.Normal,
-                        fontSize = 17.sp,
+                        fontSize = 16.sp,
                         color = colorScheme.onBackground
                     )
                     Text(
                         text = displayName,
                         fontFamily = Lato,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
+                        fontSize = 16.sp,
                         color = colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isCityFiltered) {
+                                colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            } else {
+                                colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            }
+                        )
+                        .clickable(role = Role.Button, onClick = onLocationClick)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Pilih wilayah destinasi, saat ini $locationLabel"
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.LocationOn,
                         contentDescription = null,
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(12.dp)
+                        tint = if (isCityFiltered) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
                     )
                     Spacer(modifier = Modifier.width(3.dp))
                     Text(
-                        text = activeLocationLabel,
+                        text = locationLabel,
                         fontFamily = Lato,
-                        fontWeight = FontWeight.Normal,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
-                        color = colorScheme.onSurfaceVariant,
+                        color = if (isCityFiltered) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = if (isCityFiltered) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
@@ -153,14 +191,22 @@ fun HomeTopBar(
 
             if (unreadNotificationsCount > 0) {
                 val badgeText = if (unreadNotificationsCount > 9) "9+" else unreadNotificationsCount.toString()
+                val isSingleChar = badgeText.length == 1
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 3.dp, end = 3.dp)
-                        .heightIn(min = 17.dp)
+                        .padding(top = 2.dp, end = 2.dp)
+                        .then(
+                            if (isSingleChar) {
+                                Modifier.size(18.dp)
+                            } else {
+                                Modifier.defaultMinSize(minWidth = 22.dp, minHeight = 18.dp)
+                            }
+                        )
                         .clip(CircleShape)
                         .background(colorScheme.primary)
-                        .padding(horizontal = 4.dp),
+                        .border(1.5.dp, colorScheme.background, CircleShape)
+                        .padding(horizontal = if (isSingleChar) 0.dp else 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -168,6 +214,8 @@ fun HomeTopBar(
                         fontFamily = Lato,
                         fontWeight = FontWeight.Bold,
                         fontSize = 9.sp,
+                        lineHeight = 10.sp,
+                        maxLines = 1,
                         color = colorScheme.onPrimary
                     )
                 }

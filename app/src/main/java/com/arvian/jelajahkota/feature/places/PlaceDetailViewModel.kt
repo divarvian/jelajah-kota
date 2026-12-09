@@ -235,7 +235,7 @@ class PlaceDetailViewModel(
                     _uiState.update {
                         it.copy(
                             errorMessage = failure.message
-                                ?: "Gagal memperbarui detail destinasi. Periksa koneksi internet Anda."
+                                ?: "Gagal memperbarui detail destinasi. Periksa koneksi internetmu."
                         )
                     }
                 }

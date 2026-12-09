@@ -306,7 +306,7 @@ fun PlanConfirmationScreen(
                     }
 
                     Text(
-                        text = "${uiState.visitorCount} Orang",
+                        text = "${uiState.visitorCount} orang",
                         fontFamily = Lato,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
@@ -379,7 +379,7 @@ fun PlanConfirmationScreen(
                 }
             } else {
                 JelajahKotaPrimaryButton(
-                    text = "Simpan Rencana Kunjungan",
+                    text = "Simpan Rencana",
                     onClick = onConfirmClick,
                     enabled = uiState.selectedPlace != null
                 )

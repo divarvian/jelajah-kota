@@ -15,6 +15,7 @@ data class HomeUiState(
     val user: User? = null,
     val unreadNotificationsCount: Int = 0,
     val upcomingReminders: List<VisitPlan> = emptyList(),
+    val nearestUpcomingPlan: VisitPlan? = null,
     val planRemindersEnabled: Boolean = false,
     val hasNotificationPermission: Boolean = true,
     val allPlaces: List<Place> = emptyList(),
@@ -23,6 +24,7 @@ data class HomeUiState(
     val selectedCityName: String? = null,
     val selectedCategoryName: String? = null,
     val userLocation: UserCoordinates? = null,
+    val detectedCityName: String? = null,
     val errorMessage: String? = null
 ) {
     val effectiveRemindersActive: Boolean

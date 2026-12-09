@@ -8,9 +8,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,7 +34,6 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ConfirmationNumber
@@ -61,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -479,74 +481,57 @@ fun PlaceDetailScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Quick Info Row
+                // Uniform 3-Card Quick Info Row (Rating & Reviews | Duration | Ticket)
+                // Opening hours are shown in full inside the Location & Operational card below.
+                val ratingValue = if (uiState.reviewsCount > 0 && uiState.effectiveRating > 0.0) {
+                    formatRating(uiState.effectiveRating.toFloat())
+                } else {
+                    "Baru"
+                }
+                val ratingLabel = if (uiState.reviewsCount > 0) {
+                    "${uiState.reviewsCount} Ulasan"
+                } else {
+                    "Beri Ulasan"
+                }
+                val displayTicket = place.ticketPrice.substringBefore("/").substringBefore("(").trim()
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Surface(
+                    QuickInfoBadge(
+                        icon = Icons.Default.Star,
+                        iconTint = starColor,
+                        value = ratingValue,
+                        label = ratingLabel,
+                        labelColor = colorScheme.primary,
+                        isLabelBold = true,
                         onClick = onNavigateToReviews,
-                        shape = RoundedCornerShape(14.dp),
-                        color = colorScheme.surfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = null,
-                                    tint = starColor,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Text(
-                                    text = if (uiState.reviewsCount > 0 && uiState.effectiveRating > 0.0) {
-                                        formatRating(uiState.effectiveRating.toFloat())
-                                    } else {
-                                        "Baru"
-                                    },
-                                    fontFamily = Lato,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = colorScheme.onSurface
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = if (uiState.reviewsCount > 0) "${uiState.reviewsCount} Ulasan" else "Beri Ulasan",
-                                fontFamily = Lato,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                color = colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
 
                     QuickInfoBadge(
                         icon = Icons.Rounded.Schedule,
-                        label = "Durasi",
+                        iconTint = colorScheme.primary,
                         value = place.duration,
-                        modifier = Modifier.weight(1f)
+                        label = "Durasi",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
 
-                    val displayTicket = place.ticketPrice.substringBefore("/").substringBefore("(").trim()
                     QuickInfoBadge(
                         icon = Icons.Rounded.ConfirmationNumber,
-                        label = "Tiket",
+                        iconTint = colorScheme.primary,
                         value = displayTicket,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    QuickInfoBadge(
-                        icon = Icons.Rounded.AccessTime,
-                        label = "Jam Buka",
-                        value = place.openingHours.substringBefore("(").trim(),
-                        modifier = Modifier.weight(1f)
+                        label = "Tiket",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
                 }
 
@@ -555,7 +540,7 @@ fun PlaceDetailScreen(
                 // Location, Operational Schedule & Direct Google Maps Action Card
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = colorScheme.surfaceVariant,
+                    color = colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -640,7 +625,7 @@ fun PlaceDetailScreen(
                                 val scheduleText = listOf(
                                     place.operationalDays.trim(),
                                     place.openingHours.trim()
-                                ).filter { it.isNotBlank() }.joinToString(" • ")
+                                ).filter { it.isNotBlank() }.joinToString(", ")
                                 Text(
                                     text = scheduleText,
                                     fontFamily = Lato,
@@ -667,7 +652,7 @@ fun PlaceDetailScreen(
 
                 Text(
                     text = place.description.ifEmpty {
-                        "Destinasi wisata unggulan yang menawarkan keindahan panorama, nilai sejarah, serta atmosfer ramah bagi wisatawan."
+                        "Deskripsi destinasi belum tersedia."
                     },
                     fontFamily = Lato,
                     fontSize = 14.sp,
@@ -688,7 +673,7 @@ fun PlaceDetailScreen(
                         contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = if (uiState.isDescriptionExpanded) "Sembunyikan" else "Baca Selengkapnya...",
+                            text = if (uiState.isDescriptionExpanded) "Lebih sedikit" else "Selengkapnya",
                             fontFamily = Lato,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
@@ -736,8 +721,8 @@ fun PlaceDetailScreen(
                     Spacer(modifier = Modifier.height(14.dp))
                     Surface(
                         onClick = onNavigateToGallery,
-                        shape = RoundedCornerShape(14.dp),
-                        color = colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(16.dp),
+                        color = colorScheme.surfaceContainerLow,
                         border = BorderStroke(1.dp, colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -845,7 +830,8 @@ fun PlaceDetailScreen(
                 Surface(
                     onClick = onNavigateToReviews,
                     shape = RoundedCornerShape(16.dp),
-                    color = colorScheme.surfaceVariant,
+                    color = colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
@@ -883,7 +869,7 @@ fun PlaceDetailScreen(
                             )
                         } else {
                             Text(
-                                text = "Belum ada ulasan untuk destinasi ini. Ketuk untuk menulis ulasan pertama!",
+                                text = "Belum ada ulasan untuk destinasi ini. Ketuk untuk menulis ulasan pertama.",
                                 fontFamily = Lato,
                                 fontSize = 12.sp,
                                 color = colorScheme.onSurfaceVariant,
@@ -960,12 +946,12 @@ fun PlaceDetailScreen(
     val lightboxMedia = uiState.galleryMedia
     if (activeLightboxIndex != null && place != null && lightboxMedia.isNotEmpty()) {
         val lightboxItems = remember(lightboxMedia, place.name) {
-            lightboxMedia.mapIndexed { idx, media ->
+            lightboxMedia.map { media ->
                 LightboxPhotoItem(
                     id = media.key,
                     imageUrl = media.imageUrl,
                     fallbackResId = media.drawableResId,
-                    caption = "${place.name} • Foto ${idx + 1} dari ${lightboxMedia.size}"
+                    caption = place.name
                 )
             }
         }
@@ -980,45 +966,72 @@ fun PlaceDetailScreen(
 @Composable
 private fun QuickInfoBadge(
     icon: ImageVector,
-    label: String,
+    iconTint: Color,
     value: String,
-    modifier: Modifier = Modifier
+    label: String,
+    modifier: Modifier = Modifier,
+    labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    isLabelBold: Boolean = false,
+    onClick: (() -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = colorScheme.surfaceVariant,
-        modifier = modifier
-    ) {
+    val content: @Composable () -> Unit = {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(vertical = 12.dp, horizontal = 8.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = colorScheme.primary,
-                modifier = Modifier.size(16.dp)
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = value.ifBlank { "-" },
                 fontFamily = Lato,
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
+                fontSize = 13.sp,
                 color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
                 fontFamily = Lato,
-                fontSize = 10.sp,
-                color = colorScheme.onSurfaceVariant,
+                fontWeight = if (isLabelBold) FontWeight.Bold else FontWeight.Normal,
+                fontSize = 11.sp,
+                color = labelColor,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
             )
+        }
+    }
+
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(16.dp),
+            color = colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, colorScheme.outlineVariant),
+            modifier = modifier
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, colorScheme.outlineVariant),
+            modifier = modifier
+        ) {
+            content()
         }
     }
 }

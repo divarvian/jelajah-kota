@@ -54,7 +54,8 @@ class HomeViewModel(
             categories = initialCategories,
             planRemindersEnabled = initialSettings.planRemindersEnabled,
             hasNotificationPermission = planReminderScheduler.hasNotificationPermission(),
-            userLocation = if (initialSettings.locationEnabled) locationProvider.userLocation.value else null
+            userLocation = if (initialSettings.locationEnabled) locationProvider.userLocation.value else null,
+            detectedCityName = if (initialSettings.locationEnabled) locationProvider.detectedCityName.value else null
         )
     )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -96,11 +97,12 @@ class HomeViewModel(
                 },
                 combine(
                     locationProvider.userLocation,
+                    locationProvider.detectedCityName,
                     settingsFlow,
                     plansFlow,
                     placesRepository.hasCompletedInitialSync()
-                ) { coords, settings, plans, syncDone ->
-                    AuxSnapshot(coords, settings, plans, syncDone)
+                ) { coords, detectedCity, settings, plans, syncDone ->
+                    AuxSnapshot(coords, detectedCity, settings, plans, syncDone)
                 }
             ) { catalog, aux ->
                 val today = LocalDate.now()
@@ -110,14 +112,17 @@ class HomeViewModel(
                 } else {
                     emptyList()
                 }
-                val dueSoonCount = upcoming.count { it.daysUntilStart(today) <= 7L }
+                val dueSoonPlans = upcoming.filter { it.daysUntilStart(today) <= 7L }
+                val dueSoonCount = dueSoonPlans.size
                 HomeDataSnapshot(
                     user = catalog.user,
                     cities = catalog.cities,
                     places = catalog.places,
                     categories = catalog.categories,
                     userLocation = if (aux.settings.locationEnabled) aux.coords else null,
+                    detectedCityName = if (aux.settings.locationEnabled) aux.detectedCity else null,
                     upcomingReminders = upcoming,
+                    nearestUpcomingPlan = dueSoonPlans.firstOrNull(),
                     dueSoonCount = dueSoonCount,
                     planRemindersEnabled = aux.settings.planRemindersEnabled,
                     hasNotificationPermission = planReminderScheduler.hasNotificationPermission(),
@@ -133,12 +138,14 @@ class HomeViewModel(
                         user = snapshot.user,
                         unreadNotificationsCount = snapshot.dueSoonCount,
                         upcomingReminders = snapshot.upcomingReminders,
+                        nearestUpcomingPlan = snapshot.nearestUpcomingPlan,
                         planRemindersEnabled = snapshot.planRemindersEnabled,
                         hasNotificationPermission = snapshot.hasNotificationPermission,
                         allPlaces = snapshot.places,
                         cityDestinations = snapshot.cities,
                         categories = snapshot.categories,
-                        userLocation = snapshot.userLocation
+                        userLocation = snapshot.userLocation,
+                        detectedCityName = snapshot.detectedCityName
                     )
                 }
             }
@@ -149,6 +156,15 @@ class HomeViewModel(
         _uiState.update {
             it.copy(hasNotificationPermission = planReminderScheduler.hasNotificationPermission())
         }
+    }
+
+    /**
+     * Explicit city selection used by the header CityPickerBottomSheet:
+     * passing null selects "Semua Wilayah"; passing a city name selects that city directly.
+     */
+    fun setSelectedCity(cityName: String?) {
+        val normalized = cityName?.trim()?.takeIf { it.isNotBlank() }
+        _uiState.update { it.copy(selectedCityName = normalized) }
     }
 
     fun onCitySelected(cityName: String?) {
@@ -195,7 +211,7 @@ class HomeViewModel(
                     _uiState.update {
                         it.copy(
                             errorMessage = failure.message
-                                ?: "Gagal memperbarui katalog. Periksa koneksi internet Anda."
+                                ?: "Gagal memperbarui katalog. Periksa koneksi internetmu."
                         )
                     }
                 }
@@ -223,6 +239,7 @@ class HomeViewModel(
 
     private data class AuxSnapshot(
         val coords: UserCoordinates?,
+        val detectedCity: String?,
         val settings: AppSettings,
         val plans: List<VisitPlan>,
         val syncDone: Boolean
@@ -234,7 +251,9 @@ class HomeViewModel(
         val places: List<Place>,
         val categories: List<CategoryItem>,
         val userLocation: UserCoordinates?,
+        val detectedCityName: String?,
         val upcomingReminders: List<VisitPlan>,
+        val nearestUpcomingPlan: VisitPlan?,
         val dueSoonCount: Int,
         val planRemindersEnabled: Boolean,
         val hasNotificationPermission: Boolean,

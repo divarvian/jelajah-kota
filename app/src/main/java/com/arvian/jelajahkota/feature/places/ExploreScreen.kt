@@ -1,8 +1,15 @@
 package com.arvian.jelajahkota.feature.places
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,7 +30,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -74,6 +80,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -89,6 +96,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaAsyncImage
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTab
+import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
 import com.arvian.jelajahkota.core.designsystem.component.formatRating
 import com.arvian.jelajahkota.core.designsystem.theme.DarkText
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
@@ -118,13 +126,44 @@ fun ExploreRoute(
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    val context = LocalContext.current
+
+    val showGpsOffHint: () -> Unit = {
+        onShowSnackbar(
+            AppSnackbarRequest(
+                message = "Aktifkan layanan lokasi (GPS) di perangkatmu agar jarak terdekat bisa dihitung.",
+                actionLabel = "Aktifkan GPS",
+                onAction = { openDeviceLocationSettings(context) }
+            )
+        )
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             viewModel.onLocationPermissionGrantedForNearest()
+            if (!viewModel.isDeviceLocationEnabled()) {
+                showGpsOffHint()
+            }
         } else {
-            onShowMessage("Izin lokasi tidak aktif. Menampilkan urutan populer.")
+            val activity = context.findActivity()
+            val permanentlyDenied = activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            if (permanentlyDenied) {
+                onShowSnackbar(
+                    AppSnackbarRequest(
+                        message = "Izin lokasi diblokir sistem. Aktifkan lewat Pengaturan Aplikasi.",
+                        actionLabel = "Buka Pengaturan",
+                        onAction = { openAppLocationSettings(context) }
+                    )
+                )
+            } else {
+                onShowMessage("Izin lokasi tidak aktif. Menampilkan urutan populer.")
+            }
         }
     }
 
@@ -203,8 +242,12 @@ fun ExploreRoute(
                     }
                     !viewModel.isLocationPreferenceEnabled() -> {
                         viewModel.onLocationPermissionGrantedForNearest()
+                        if (!viewModel.isDeviceLocationEnabled()) showGpsOffHint()
                     }
-                    else -> viewModel.onSortOptionSelected(option)
+                    else -> {
+                        viewModel.onSortOptionSelected(option)
+                        if (!viewModel.isDeviceLocationEnabled()) showGpsOffHint()
+                    }
                 }
             } else {
                 viewModel.onSortOptionSelected(option)
@@ -242,35 +285,30 @@ fun ExploreScreen(
     val focusManager = LocalFocusManager.current
     val colorScheme = MaterialTheme.colorScheme
 
+    val cityCount = (uiState.availableCities.size - 1).coerceAtLeast(1)
+    val exploreSubtitle = if (uiState.allPlaces.isNotEmpty()) {
+        "${uiState.allPlaces.size} destinasi di $cityCount wilayah"
+    } else {
+        null
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.background)
-            .statusBarsPadding()
             .imePadding()
     ) {
+        JelajahKotaTopAppBar(
+            title = "Eksplorasi Destinasi",
+            subtitle = exploreSubtitle,
+            isTitleCentered = true
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp)
         ) {
-            Text(
-                text = "Eksplorasi Destinasi",
-                fontFamily = JosefinSans,
-                fontWeight = FontWeight.Bold,
-                fontSize = 24.sp,
-                color = colorScheme.onBackground
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Jelajahi wisata terbaik di Kota Malang & sekitarnya",
-                fontFamily = Lato,
-                fontSize = 13.sp,
-                color = colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = colorScheme.surfaceVariant,
@@ -590,7 +628,7 @@ fun ExploreScreen(
                             text = if (uiState.allPlaces.isEmpty()) {
                                 "Tarik ke bawah untuk memuat ulang katalog destinasi."
                             } else {
-                                "Tidak ada destinasi yang cocok dengan filter atau kata kunci Anda."
+                                "Tidak ada destinasi yang cocok dengan filter atau kata kuncimu."
                             },
                             fontFamily = Lato,
                             fontSize = 13.sp,
@@ -599,7 +637,7 @@ fun ExploreScreen(
                         )
                         Spacer(modifier = Modifier.height(18.dp))
                         JelajahKotaPrimaryButton(
-                            text = if (uiState.allPlaces.isEmpty()) "Muat Ulang" else "Reset Semua Filter",
+                            text = if (uiState.allPlaces.isEmpty()) "Muat Ulang" else "Reset Filter",
                             onClick = if (uiState.allPlaces.isEmpty()) onRefresh else onResetFilters,
                             modifier = Modifier.width(200.dp)
                         )
@@ -719,7 +757,7 @@ private fun ExploreGridCard(
                         .padding(8.dp)
                 ) {
                     Text(
-                        text = if (!distanceLabel.isNullOrBlank()) "${place.city} • $distanceLabel" else place.city,
+                        text = place.city,
                         fontFamily = Lato,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -728,6 +766,26 @@ private fun ExploreGridCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
+                }
+
+                if (!distanceLabel.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = DarkText.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = distanceLabel,
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = White,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
 
@@ -817,6 +875,25 @@ private fun ExploreListCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (!distanceLabel.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = DarkText.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(5.dp)
+                    ) {
+                        Text(
+                            text = distanceLabel,
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = White,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.width(14.dp))
@@ -828,7 +905,7 @@ private fun ExploreListCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (!distanceLabel.isNullOrBlank()) "${place.city} • $distanceLabel" else place.city,
+                        text = place.city,
                         fontFamily = Lato,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -920,4 +997,24 @@ private fun ExploreListCard(
             }
         }
     }
+}
+
+private fun openAppLocationSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null)
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openDeviceLocationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

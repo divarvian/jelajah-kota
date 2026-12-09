@@ -159,8 +159,15 @@ fun FavoritesScreen(
             .background(colorScheme.background)
             .imePadding()
     ) {
+        val favoritesSubtitle = if (uiState.isLoggedIn && uiState.favoritePlaces.isNotEmpty()) {
+            "${uiState.favoritePlaces.size} destinasi tersimpan"
+        } else {
+            null
+        }
+
         JelajahKotaTopAppBar(
             title = "Tempat Favorit",
+            subtitle = favoritesSubtitle,
             isTitleCentered = true
         )
 
@@ -203,7 +210,7 @@ fun FavoritesScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Masuk untuk menyimpan destinasi impian di Kota Malang dan mengaksesnya kapan saja.",
+                        text = "Masuk untuk menyimpan destinasi favorit dan mengaksesnya kapan saja.",
                         fontFamily = Lato,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -224,18 +231,8 @@ fun FavoritesScreen(
                 return
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = "Semua destinasi yang Anda simpan tersusun rapi di sini.",
-                fontFamily = Lato,
-                fontWeight = FontWeight.Normal,
-                fontSize = 13.sp,
-                color = colorScheme.onSurfaceVariant
-            )
-
             if (uiState.favoritePlaces.isNotEmpty() || uiState.searchQuery.isNotBlank()) {
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 JelajahKotaTextField(
                     value = uiState.searchQuery,
@@ -358,26 +355,28 @@ fun FavoritesScreen(
                     }
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Tersimpan",
-                                fontFamily = Lato,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = colorScheme.onBackground
-                            )
-                            Text(
-                                text = "${uiState.filteredPlaces.size} Tempat",
-                                fontFamily = Lato,
-                                fontSize = 12.sp,
-                                color = colorScheme.onSurfaceVariant
-                            )
+                        if (uiState.searchQuery.isNotBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Hasil Pencarian",
+                                    fontFamily = Lato,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = colorScheme.onBackground
+                                )
+                                Text(
+                                    text = "${uiState.filteredPlaces.size} ditemukan",
+                                    fontFamily = Lato,
+                                    fontSize = 12.sp,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         LazyVerticalGrid(
@@ -417,7 +416,7 @@ private fun FavoritePlaceCard(
 
     Surface(
         onClick = onPlaceClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
@@ -426,7 +425,7 @@ private fun FavoritePlaceCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(118.dp)
+                    .height(126.dp)
             ) {
                 JelajahKotaAsyncImage(
                     imageUrl = place.imageUrl,

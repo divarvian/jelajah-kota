@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material3.Icon
@@ -223,12 +224,19 @@ fun PopularPlaceCard(
                             color = White
                         )
                     } else {
+                        Icon(
+                            imageVector = Icons.Rounded.AccessTime,
+                            contentDescription = null,
+                            tint = White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Destinasi Baru • ${place.duration}",
+                            text = place.duration.ifBlank { "Baru" },
                             fontFamily = Lato,
                             fontWeight = FontWeight.Normal,
                             fontSize = 10.sp,
-                            color = White.copy(alpha = 0.88f),
+                            color = White.copy(alpha = 0.9f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

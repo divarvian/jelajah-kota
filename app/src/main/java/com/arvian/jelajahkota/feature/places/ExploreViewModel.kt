@@ -132,6 +132,8 @@ class ExploreViewModel(
 
     fun hasLocationPermission(): Boolean = locationProvider.hasLocationPermission()
 
+    fun isDeviceLocationEnabled(): Boolean = locationProvider.isDeviceLocationEnabled()
+
     fun isLocationPreferenceEnabled(): Boolean = isLocationPreferenceEnabled
 
     fun onLocationPermissionGrantedForNearest() {
@@ -155,7 +157,7 @@ class ExploreViewModel(
                     _uiState.update {
                         it.copy(
                             errorMessage = error.message
-                                ?: "Gagal memperbarui destinasi. Periksa koneksi internet Anda."
+                                ?: "Gagal memperbarui destinasi. Periksa koneksi internetmu."
                         )
                     }
                 }

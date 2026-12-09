@@ -197,7 +197,7 @@ class PlansViewModel(
                     _uiState.update {
                         it.copy(
                             errorMessage = error.message
-                                ?: "Gagal memperbarui rencana kunjungan. Periksa koneksi internet Anda."
+                                ?: "Gagal memperbarui rencana kunjungan. Periksa koneksi internetmu."
                         )
                     }
                 }

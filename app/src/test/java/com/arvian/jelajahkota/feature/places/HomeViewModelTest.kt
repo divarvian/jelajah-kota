@@ -7,7 +7,9 @@ import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.User
+import com.arvian.jelajahkota.core.domain.model.VisitPlan
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
+import com.arvian.jelajahkota.core.domain.repository.PlansRepository
 import com.arvian.jelajahkota.core.domain.repository.ProfileRepository
 import com.arvian.jelajahkota.core.domain.repository.UserPreferencesRepository
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +31,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
+import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModelTest {
@@ -95,8 +98,63 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun setSelectedCity_andNearestUpcomingPlan_workForHeaderPickerAndReminderBanner() = runTest {
+        val today = LocalDate.now()
+        val dueSoonPlan = VisitPlan(
+            id = "plan_soon",
+            placeId = "bromo",
+            placeName = "Gunung Bromo",
+            placeLocation = "Malang",
+            imageResId = 0,
+            startDate = "Besok",
+            endDate = "Besok",
+            durationDays = 1,
+            visitorCount = 2,
+            startEpochDay = today.plusDays(2).toEpochDay(),
+            endEpochDay = today.plusDays(2).toEpochDay()
+        )
+        val fakePlans = object : PlansRepository {
+            override fun getPlans(): Flow<List<VisitPlan>> = flowOf(listOf(dueSoonPlan))
+            override fun getPlanById(planId: String): Flow<VisitPlan?> = flowOf(dueSoonPlan)
+            override suspend fun savePlan(plan: VisitPlan): Result<VisitPlan> = Result.success(plan)
+            override suspend fun updatePlan(
+                planId: String,
+                startEpochDay: Long,
+                endEpochDay: Long,
+                visitorCount: Int,
+                notes: String
+            ): Result<VisitPlan> = Result.success(dueSoonPlan)
+            override suspend fun deletePlan(planId: String): Result<Unit> = Result.success(Unit)
+        }
+        val vm = HomeViewModel(
+            placesRepository = fakePlacesRepository,
+            profileRepository = fakeProfileRepository,
+            plansRepository = fakePlans
+        )
+        advanceUntilIdle()
+
+        assertEquals("plan_soon", vm.uiState.value.nearestUpcomingPlan?.id)
+
+        // Header city picker sets explicitly without toggling off on repeat selection
+        vm.setSelectedCity("Malang")
+        assertEquals("Malang", vm.uiState.value.selectedCityName)
+        vm.setSelectedCity("Malang")
+        assertEquals("Malang", vm.uiState.value.selectedCityName)
+        vm.setSelectedCity(null)
+        assertNull(vm.uiState.value.selectedCityName)
+
+        // Guest users never see upcoming plan banner
+        fakeProfileRepository.setGuest()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.nearestUpcomingPlan)
+    }
+
+    @Test
     fun locationPrivacyGate_doesNotExposeOrRefreshLocationWhenPreferenceIsDisabled() = runTest {
-        val trackingLocation = TrackingLocationProvider(UserCoordinates(-7.98, 112.63))
+        val trackingLocation = TrackingLocationProvider(
+            sample = UserCoordinates(-7.98, 112.63),
+            sampleCity = "Kota Malang"
+        )
         val prefs = FakeHomePreferencesRepository(initialSettings = AppSettings(locationEnabled = false))
         val vm = HomeViewModel(
             placesRepository = fakePlacesRepository,
@@ -107,33 +165,42 @@ class HomeViewModelTest {
         advanceUntilIdle()
 
         assertNull(vm.uiState.value.userLocation)
+        assertNull(vm.uiState.value.detectedCityName)
         assertEquals(0, trackingLocation.refreshCalls)
 
         vm.onRefresh()
         advanceUntilIdle()
         assertEquals(0, trackingLocation.refreshCalls)
         assertNull(vm.uiState.value.userLocation)
+        assertNull(vm.uiState.value.detectedCityName)
 
-        // Enabling preference triggers refresh and exposes coordinates
+        // Enabling preference triggers refresh and exposes coordinates + detected city
         prefs.setLocationEnabled(true)
         advanceUntilIdle()
         assertEquals(1, trackingLocation.refreshCalls)
         assertNotNull(vm.uiState.value.userLocation)
+        assertEquals("Kota Malang", vm.uiState.value.detectedCityName)
     }
 
     private class TrackingLocationProvider(
-        private val sample: UserCoordinates
+        private val sample: UserCoordinates,
+        private val sampleCity: String? = null
     ) : LocationProvider {
         var refreshCalls = 0
         private val _userLocation = MutableStateFlow<UserCoordinates?>(sample)
         override val userLocation: StateFlow<UserCoordinates?> = _userLocation.asStateFlow()
+        private val _detectedCityName = MutableStateFlow(sampleCity)
+        override val detectedCityName: StateFlow<String?> = _detectedCityName.asStateFlow()
         override fun hasLocationPermission(): Boolean = true
+        override fun isDeviceLocationEnabled(): Boolean = true
         override fun refreshLocation() {
             refreshCalls++
             _userLocation.value = sample
+            _detectedCityName.value = sampleCity
         }
         override fun clearLocation() {
             _userLocation.value = null
+            _detectedCityName.value = null
         }
     }
 

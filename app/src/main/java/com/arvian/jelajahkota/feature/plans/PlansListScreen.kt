@@ -225,8 +225,15 @@ fun PlansListScreen(
             .background(colorScheme.background)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            val plansSubtitle = when {
+                !uiState.isLoggedIn || uiState.savedPlans.isEmpty() -> null
+                uiState.upcomingPlans.isNotEmpty() -> "${uiState.upcomingPlans.size} jadwal aktif"
+                else -> "${uiState.savedPlans.size} jadwal tersimpan"
+            }
+
             JelajahKotaTopAppBar(
                 title = "Rencana Kunjungan",
+                subtitle = plansSubtitle,
                 isTitleCentered = true
             )
 
@@ -269,7 +276,7 @@ fun PlansListScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Masuk untuk menjadwalkan tanggal kunjungan, jumlah rombongan, dan catatan perjalananmu di Kota Malang.",
+                            text = "Masuk untuk menjadwalkan tanggal kunjungan, jumlah pengunjung, dan catatan perjalananmu.",
                             fontFamily = Lato,
                             fontSize = 13.sp,
                             lineHeight = 19.sp,
@@ -290,18 +297,8 @@ fun PlansListScreen(
                     return
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = "Jadwal petualangan kotamu yang telah tersimpan rapi.",
-                    fontFamily = Lato,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 13.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-
                 if (uiState.savedPlans.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -394,7 +391,7 @@ fun PlansListScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             Text(
-                                text = "Mulai jadwalkan destinasi impianmu di Kota Malang dan sekitarnya!",
+                                text = "Jadwalkan destinasi favoritmu agar perjalanan lebih terencana.",
                                 fontFamily = Lato,
                                 fontSize = 14.sp,
                                 color = colorScheme.onSurfaceVariant,
@@ -727,7 +724,9 @@ private fun PickDestinationBottomSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${place.city} • ${place.category}",
+                                        text = listOf(place.category, place.city)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(", "),
                                         fontFamily = Lato,
                                         fontSize = 12.sp,
                                         color = colorScheme.onSurfaceVariant,
@@ -777,7 +776,7 @@ private fun EditPlanDialog(
     val dateRangeLabel = if (startLocal == endLocal) {
         IndonesianDateFormatter.dayMonthYear(startLocal)
     } else {
-        "${IndonesianDateFormatter.dayMonthYear(startLocal)} – ${IndonesianDateFormatter.dayMonthYear(endLocal)}"
+        "${IndonesianDateFormatter.dayMonthYear(startLocal)} - ${IndonesianDateFormatter.dayMonthYear(endLocal)}"
     }
 
     AlertDialog(
@@ -897,7 +896,7 @@ private fun EditPlanDialog(
                             }
                         }
                         Text(
-                            text = "$visitorCount org",
+                            text = "$visitorCount orang",
                             fontFamily = Lato,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
@@ -1193,7 +1192,7 @@ private fun PlanCardItem(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${plan.visitorCount} org",
+                                text = "${plan.visitorCount} orang",
                                 fontFamily = Lato,
                                 fontSize = 11.sp,
                                 color = colorScheme.onSurface
