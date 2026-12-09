@@ -3,7 +3,7 @@
 -- Run locally with: supabase test db
 -- =============================================================================
 begin;
-select plan(44);
+select plan(46);
 
 -- 1. Core tables exist
 select has_table('public', 'profiles', 'profiles table exists');
@@ -237,6 +237,18 @@ select is(
     (select count(*)::int from public.review_reports),
     0,
     'User A cannot read User B moderation reports'
+);
+
+-- 8. Server-side review summary RPC returns accurate totals and star breakdown
+select is(
+    (select total_count from public.get_place_review_summary('place_jodipan')),
+    1,
+    'get_place_review_summary returns exact total_count'
+);
+select is(
+    (select star_5 from public.get_place_review_summary('place_jodipan')),
+    1,
+    'get_place_review_summary returns exact star_5 count'
 );
 
 select * from finish();
