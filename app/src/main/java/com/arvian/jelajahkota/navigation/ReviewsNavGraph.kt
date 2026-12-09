@@ -1,5 +1,7 @@
 package com.arvian.jelajahkota.navigation
 
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
@@ -15,7 +17,8 @@ import com.arvian.jelajahkota.feature.reviews.ReviewsViewModel
 internal fun NavGraphBuilder.reviewsNavGraph(
     navController: NavController,
     container: AppContainer,
-    showMessage: (String) -> Unit
+    showMessage: (String) -> Unit,
+    showSnackbar: (AppSnackbarRequest) -> Unit = { showMessage(it.message) }
 ) {
     composable<ReviewsDestination> { backStackEntry ->
         val destination: ReviewsDestination = backStackEntry.toRoute()
@@ -27,11 +30,18 @@ internal fun NavGraphBuilder.reviewsNavGraph(
                 placesRepository = container.placesRepository
             )
         )
+        val pendingAction by container.mainShellCoordinator.pendingPostAuthAction
+            .collectAsStateWithLifecycle()
+
         ReviewsRoute(
             viewModel = reviewsViewModel,
             onNavigateBack = { navController.safePopBackStack() },
-            onNavigateToSignIn = { navController.navigate(SignInDestination) },
-            onShowMessage = showMessage
+            onNavigateToSignIn = { navController.safeNavigate(SignInDestination()) },
+            pendingPostAuthAction = pendingAction,
+            onSetPendingPostAuthAction = container.mainShellCoordinator::setPendingPostAuthAction,
+            onConsumePendingPostAuthAction = container.mainShellCoordinator::consumePendingPostAuthAction,
+            onShowMessage = showMessage,
+            onShowSnackbar = showSnackbar
         )
     }
 
@@ -47,7 +57,7 @@ internal fun NavGraphBuilder.reviewsNavGraph(
             viewModel = myReviewsViewModel,
             onNavigateBack = { navController.safePopBackStack() },
             onNavigateToPlaceDetail = { placeId ->
-                navController.navigate(PlaceDetailDestination(placeId = placeId))
+                navController.safeNavigate(PlaceDetailDestination(placeId = placeId))
             },
             onNavigateToExplore = {
                 navController.navigateToMainTab(
@@ -56,7 +66,8 @@ internal fun NavGraphBuilder.reviewsNavGraph(
                     exploreFilter = ExploreFilterRequest()
                 )
             },
-            onShowMessage = showMessage
+            onShowMessage = showMessage,
+            onShowSnackbar = showSnackbar
         )
     }
 }

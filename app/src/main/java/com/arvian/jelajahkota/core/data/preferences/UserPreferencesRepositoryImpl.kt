@@ -45,14 +45,19 @@ class UserPreferencesRepositoryImpl(
         }
     }
 
+    @Volatile
+    private var lastSettings: AppSettings? = null
+
     override fun observeAppSettings(): Flow<AppSettings> =
         safeData.map { preferences ->
             AppSettings(
-                locationEnabled = preferences[KEY_LOCATION_ENABLED] ?: true,
+                locationEnabled = preferences[KEY_LOCATION_ENABLED] ?: false,
                 darkModeEnabled = preferences[KEY_DARK_MODE_ENABLED] ?: false,
                 planRemindersEnabled = preferences[KEY_PLAN_REMINDERS_ENABLED] ?: false
-            )
+            ).also { lastSettings = it }
         }
+
+    override fun cachedAppSettings(): AppSettings? = lastSettings
 
     override suspend fun setLocationEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_LOCATION_ENABLED] = enabled }

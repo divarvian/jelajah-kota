@@ -1,14 +1,15 @@
 package com.arvian.jelajahkota.core.data.supabase.dto
 
 import com.arvian.jelajahkota.R
+import com.arvian.jelajahkota.core.common.date.IndonesianDateFormatter
 import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.Review
+import com.arvian.jelajahkota.core.domain.model.ReviewMetrics
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
 import com.arvian.jelajahkota.core.domain.model.VisitorPhoto
-import com.arvian.jelajahkota.feature.plans.IndonesianDateFormatter
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.time.Instant
@@ -42,6 +43,17 @@ data class PlaceSummaryEmbedDto(
     val name: String = "",
     val location: String = "",
     @SerialName("image_url") val imageUrl: String? = null
+)
+
+@Serializable
+data class PlaceReviewSummaryDto(
+    @SerialName("total_count") val totalCount: Int = 0,
+    @SerialName("average_rating") val averageRating: Double = 0.0,
+    @SerialName("star_5") val star5: Int = 0,
+    @SerialName("star_4") val star4: Int = 0,
+    @SerialName("star_3") val star3: Int = 0,
+    @SerialName("star_2") val star2: Int = 0,
+    @SerialName("star_1") val star1: Int = 0
 )
 
 // -----------------------------------------------------------------------------
@@ -443,6 +455,18 @@ object SupabaseMappers {
         )
     }
 
+    fun PlaceReviewSummaryDto.toDomain(): ReviewMetrics = ReviewMetrics(
+        overallRating = averageRating.coerceIn(0.0, 5.0),
+        totalReviews = totalCount.coerceAtLeast(0),
+        starCounts = mapOf(
+            5 to star5.coerceAtLeast(0),
+            4 to star4.coerceAtLeast(0),
+            3 to star3.coerceAtLeast(0),
+            2 to star2.coerceAtLeast(0),
+            1 to star1.coerceAtLeast(0)
+        )
+    )
+
     fun VisitorPhotoDto.toDomain(): VisitorPhoto = VisitorPhoto(
         id = id,
         placeId = placeId,
@@ -451,7 +475,7 @@ object SupabaseMappers {
         uploaderAvatarUrl = author?.avatarUrl?.takeIf { it.isNotBlank() },
         storagePath = storagePath,
         imageUrl = imageUrl,
-        fallbackResId = fallbackDrawableForPlace(placeId),
+        fallbackResId = 0,
         caption = caption,
         createdAtLabel = formatTimestampLabel(createdAt),
         isEdited = isTimestampEdited(createdAt, updatedAt)

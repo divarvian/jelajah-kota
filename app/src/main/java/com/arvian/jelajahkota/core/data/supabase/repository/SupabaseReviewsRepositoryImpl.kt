@@ -3,6 +3,7 @@ package com.arvian.jelajahkota.core.data.supabase.repository
 import com.arvian.jelajahkota.core.common.dispatcher.DefaultDispatcherProvider
 import com.arvian.jelajahkota.core.common.dispatcher.DispatcherProvider
 import com.arvian.jelajahkota.core.data.supabase.SupabaseErrorMapper
+import com.arvian.jelajahkota.core.data.supabase.dto.PlaceReviewSummaryDto
 import com.arvian.jelajahkota.core.data.supabase.dto.ReviewDto
 import com.arvian.jelajahkota.core.data.supabase.dto.ReviewHelpfulVoteDto
 import com.arvian.jelajahkota.core.data.supabase.dto.ReviewInsertDto
@@ -16,6 +17,7 @@ import com.arvian.jelajahkota.core.domain.model.ReviewReportReason
 import com.arvian.jelajahkota.core.domain.repository.ReviewsRepository
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.coroutines.CancellationException
@@ -25,10 +27,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.util.Collections
 
 /**
  * Full 3NF Supabase [ReviewsRepository]:
@@ -46,28 +52,42 @@ class SupabaseReviewsRepositoryImpl(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val reviewsByPlace = MutableStateFlow<Map<String, List<Review>>>(emptyMap())
+    private val summaryByPlace = MutableStateFlow<Map<String, ReviewMetrics>>(emptyMap())
     private val hasMoreByPlace = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val loadedPlaces = MutableStateFlow<Set<String>>(emptySet())
     private val myReviewsState = MutableStateFlow<List<Review>>(emptyList())
+    private val myReviewsLoaded = MutableStateFlow(false)
     private val helpfulVoteIds = MutableStateFlow<Set<String>>(emptySet())
     private val reportedReviewIds = MutableStateFlow<Set<String>>(emptySet())
+    private val inFlightHelpfulIds = Collections.synchronizedSet(mutableSetOf<String>())
+    @Volatile
+    private var lastLoadedUserId: String? = null
 
     init {
         scope.launch {
             authRepository.getCurrentUser().collect { user ->
                 if (user == null) {
+                    lastLoadedUserId = null
                     myReviewsState.value = emptyList()
                     helpfulVoteIds.value = emptySet()
                     reportedReviewIds.value = emptySet()
+                    myReviewsLoaded.value = true
                 } else {
+                    if (lastLoadedUserId != null && lastLoadedUserId != user.id) {
+                        myReviewsState.value = emptyList()
+                        helpfulVoteIds.value = emptySet()
+                        reportedReviewIds.value = emptySet()
+                        myReviewsLoaded.value = false
+                    }
+                    lastLoadedUserId = user.id
                     refreshUserReviewState(user.id)
                 }
             }
         }
     }
 
-    private suspend fun refreshUserReviewState(userId: String) {
-        try {
+    private suspend fun refreshUserReviewState(userId: String): Result<Unit> {
+        return try {
             coroutineScope {
                 val myDeferred = async {
                     client.from("reviews")
@@ -111,48 +131,82 @@ class SupabaseReviewsRepositoryImpl(
                     )
                 }
             }
+            myReviewsLoaded.value = true
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            // Preserve existing cache on transient network error
-        }
-    }
-
-    override suspend fun refreshReviewsForPlace(placeId: String) {
-        if (placeId.isBlank()) return
-        try {
-            val rows = client.from("reviews")
-                .select(columns = PLACE_REVIEW_SELECT_COLUMNS) {
-                    filter { eq("place_id", placeId) }
-                    order("created_at", Order.DESCENDING)
-                    range(0L, PAGE_SIZE.toLong()) // request PAGE_SIZE + 1 to detect hasMore
-                }
-                .decodeList<ReviewDto>()
-
-            val hasMore = rows.size > PAGE_SIZE
-            val pageItems = rows.take(PAGE_SIZE).map { dto ->
-                dto.toDomain(
-                    isHelpfulByMe = dto.id in helpfulVoteIds.value,
-                    isReportedByMe = dto.id in reportedReviewIds.value
+        } catch (e: Throwable) {
+            myReviewsLoaded.value = true
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat ulasan Anda.")
                 )
-            }
-
-            reviewsByPlace.update { it + (placeId to pageItems) }
-            hasMoreByPlace.update { it + (placeId to hasMore) }
-            loadedPlaces.update { it + placeId }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            // Keep existing cached list when offline
+            )
         }
     }
 
-    override suspend fun loadMoreReviewsForPlace(placeId: String) {
+    private suspend fun refreshSummaryForPlace(placeId: String) {
         if (placeId.isBlank()) return
-        val existing = reviewsByPlace.value[placeId].orEmpty()
-        if (hasMoreByPlace.value[placeId] == false) return
+        runCatching {
+            val dto = client.postgrest.rpc(
+                function = "get_place_review_summary",
+                parameters = buildJsonObject { put("p_place_id", placeId) }
+            ).decodeList<PlaceReviewSummaryDto>().firstOrNull()
+            if (dto != null) {
+                summaryByPlace.update { it + (placeId to dto.toDomain()) }
+            }
+        }
+    }
 
-        try {
+    override suspend fun refreshReviewsForPlace(placeId: String): Result<Unit> {
+        if (placeId.isBlank()) return Result.success(Unit)
+        return try {
+            coroutineScope {
+                val listDeferred = async {
+                    client.from("reviews")
+                        .select(columns = PLACE_REVIEW_SELECT_COLUMNS) {
+                            filter { eq("place_id", placeId) }
+                            order("created_at", Order.DESCENDING)
+                            range(0L, PAGE_SIZE.toLong()) // request PAGE_SIZE + 1 to detect hasMore
+                        }
+                        .decodeList<ReviewDto>()
+                }
+                val summaryDeferred = async { refreshSummaryForPlace(placeId) }
+
+                val rows = listDeferred.await()
+                summaryDeferred.await()
+
+                val hasMore = rows.size > PAGE_SIZE
+                val pageItems = rows.take(PAGE_SIZE).map { dto ->
+                    dto.toDomain(
+                        isHelpfulByMe = dto.id in helpfulVoteIds.value,
+                        isReportedByMe = dto.id in reportedReviewIds.value
+                    )
+                }
+
+                reviewsByPlace.update { it + (placeId to pageItems) }
+                hasMoreByPlace.update { it + (placeId to hasMore) }
+                loadedPlaces.update { it + placeId }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            loadedPlaces.update { it + placeId }
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat daftar ulasan.")
+                )
+            )
+        }
+    }
+
+    override suspend fun loadMoreReviewsForPlace(placeId: String): Result<Unit> {
+        if (placeId.isBlank()) return Result.success(Unit)
+        val existing = reviewsByPlace.value[placeId].orEmpty()
+        if (hasMoreByPlace.value[placeId] == false) return Result.success(Unit)
+
+        return try {
             val from = existing.size.toLong()
             val to = from + PAGE_SIZE.toLong() // +1 sentinel for hasMore
             val rows = client.from("reviews")
@@ -174,16 +228,32 @@ class SupabaseReviewsRepositoryImpl(
             reviewsByPlace.update { it + (placeId to merged) }
             hasMoreByPlace.update { it + (placeId to hasMore) }
             loadedPlaces.update { it + placeId }
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            // Keep loaded pages intact
+        } catch (e: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat ulasan lainnya.")
+                )
+            )
         }
     }
 
-    override suspend fun refreshMyReviews() {
-        val userId = authRepository.currentUserIdOrNull() ?: return
-        refreshUserReviewState(userId)
+    override suspend fun refreshMyReviews(): Result<Unit> {
+        val userId = authRepository.currentUserIdOrNull() ?: return Result.success(Unit)
+        return refreshUserReviewState(userId)
+    }
+
+    override suspend fun purgeCachedUserContent(userId: String) {
+        if (userId.isBlank()) return
+        reviewsByPlace.update { current ->
+            current.mapValues { (_, list) -> list.filterNot { it.userId == userId } }
+        }
+        myReviewsState.update { current -> current.filterNot { it.userId == userId } }
+        summaryByPlace.value = emptyMap()
+        helpfulVoteIds.value = emptySet()
+        reportedReviewIds.value = emptySet()
     }
 
     override suspend fun syncAuthorProfile(userId: String, fullName: String, avatarUrl: String?) {
@@ -234,8 +304,8 @@ class SupabaseReviewsRepositoryImpl(
         }
 
     override fun getReviewMetricsForPlace(placeId: String): Flow<ReviewMetrics> =
-        getReviewsForPlace(placeId).map { placeReviews ->
-            ReviewMetrics.fromReviews(placeReviews)
+        combine(getReviewsForPlace(placeId), summaryByPlace) { placeReviews, summaries ->
+            summaries[placeId] ?: ReviewMetrics.fromReviews(placeReviews)
         }
 
     override fun hasMoreReviewsForPlace(placeId: String): Flow<Boolean> =
@@ -243,6 +313,8 @@ class SupabaseReviewsRepositoryImpl(
 
     override fun hasLoadedReviewsForPlace(placeId: String): Flow<Boolean> =
         loadedPlaces.map { placeId in it }
+
+    override fun hasLoadedMyReviews(): Flow<Boolean> = myReviewsLoaded.asStateFlow()
 
     override suspend fun submitReview(review: Review): Result<Review> {
         val activeUser = authRepository.currentUserOrNull()
@@ -291,7 +363,10 @@ class SupabaseReviewsRepositoryImpl(
             myReviewsState.update { current ->
                 listOf(saved) + current.filterNot { it.id == saved.id }
             }
-            scope.launch { onReviewsMutated?.invoke() }
+            scope.launch {
+                refreshSummaryForPlace(review.placeId)
+                onReviewsMutated?.invoke()
+            }
             Result.success(saved)
         } catch (e: CancellationException) {
             throw e
@@ -366,7 +441,10 @@ class SupabaseReviewsRepositoryImpl(
                     }
                 }
             }
-            scope.launch { onReviewsMutated?.invoke() }
+            scope.launch {
+                refreshSummaryForPlace(saved.placeId)
+                onReviewsMutated?.invoke()
+            }
             Result.success(saved)
         } catch (e: CancellationException) {
             throw e
@@ -382,6 +460,7 @@ class SupabaseReviewsRepositoryImpl(
     override suspend fun deleteReview(reviewId: String): Result<Unit> {
         val userId = authRepository.currentUserIdOrNull()
             ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        val affectedPlaceId = findCachedReview(reviewId)?.placeId
         return try {
             client.from("reviews").delete {
                 filter {
@@ -395,7 +474,12 @@ class SupabaseReviewsRepositoryImpl(
             myReviewsState.update { current -> current.filterNot { it.id == reviewId } }
             helpfulVoteIds.update { it - reviewId }
             reportedReviewIds.update { it - reviewId }
-            scope.launch { onReviewsMutated?.invoke() }
+            scope.launch {
+                if (!affectedPlaceId.isNullOrBlank()) {
+                    refreshSummaryForPlace(affectedPlaceId)
+                }
+                onReviewsMutated?.invoke()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -415,6 +499,10 @@ class SupabaseReviewsRepositoryImpl(
         val target = findCachedReview(reviewId)
         if (target != null && target.userId == userId) {
             return Result.failure(IllegalArgumentException("Anda tidak dapat menandai ulasan sendiri sebagai membantu."))
+        }
+
+        if (!inFlightHelpfulIds.add(reviewId)) {
+            return Result.success(reviewId in helpfulVoteIds.value)
         }
 
         val wasHelpful = reviewId in helpfulVoteIds.value
@@ -447,6 +535,8 @@ class SupabaseReviewsRepositoryImpl(
                     SupabaseErrorMapper.toUserMessage(e, "Gagal memperbarui tanda membantu.")
                 )
             )
+        } finally {
+            inFlightHelpfulIds.remove(reviewId)
         }
     }
 
@@ -477,6 +567,10 @@ class SupabaseReviewsRepositoryImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            val raw = e.message.orEmpty().lowercase()
+            if (raw.contains("23505") || raw.contains("duplicate key") || raw.contains("unique constraint")) {
+                reportedReviewIds.update { it + reviewId }
+            }
             Result.failure(
                 IllegalStateException(
                     SupabaseErrorMapper.toUserMessage(

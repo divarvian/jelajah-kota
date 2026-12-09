@@ -7,6 +7,7 @@ interface UserPreferencesRepository {
     fun isOnboardingCompleted(): Flow<Boolean>
     suspend fun setOnboardingCompleted(completed: Boolean)
     fun observeAppSettings(): Flow<AppSettings>
+    fun cachedAppSettings(): AppSettings? = null
     suspend fun setLocationEnabled(enabled: Boolean)
     suspend fun setDarkModeEnabled(enabled: Boolean)
     suspend fun setPlanRemindersEnabled(enabled: Boolean)

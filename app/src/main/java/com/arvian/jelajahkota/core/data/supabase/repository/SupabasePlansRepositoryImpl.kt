@@ -37,26 +37,33 @@ class SupabasePlansRepositoryImpl(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val plans = MutableStateFlow<List<VisitPlan>>(emptyList())
+    @Volatile
+    private var lastLoadedUserId: String? = null
 
     init {
         scope.launch {
             authRepository.getCurrentUser().collect { user ->
                 if (user == null) {
+                    lastLoadedUserId = null
                     plans.value = emptyList()
                 } else {
+                    if (lastLoadedUserId != null && lastLoadedUserId != user.id) {
+                        plans.value = emptyList()
+                    }
+                    lastLoadedUserId = user.id
                     refreshPlans(user.id)
                 }
             }
         }
     }
 
-    override suspend fun refresh() {
-        val userId = authRepository.currentUserIdOrNull() ?: return
-        refreshPlans(userId)
+    override suspend fun refresh(): Result<Unit> {
+        val userId = authRepository.currentUserIdOrNull() ?: return Result.success(Unit)
+        return refreshPlans(userId)
     }
 
-    private suspend fun refreshPlans(userId: String) {
-        try {
+    private suspend fun refreshPlans(userId: String): Result<Unit> {
+        return try {
             val rows = client.from("visit_plans")
                 .select(columns = PLAN_SELECT_COLUMNS) {
                     filter { eq("user_id", userId) }
@@ -64,10 +71,15 @@ class SupabasePlansRepositoryImpl(
                 }
                 .decodeList<VisitPlanDto>()
             plans.value = rows.map { it.toDomain() }
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            // Preserve current cached plans on transient error
+        } catch (e: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat rencana kunjungan.")
+                )
+            )
         }
     }
 
@@ -130,6 +142,15 @@ class SupabasePlansRepositoryImpl(
         if (endEpochDay < startEpochDay) {
             return Result.failure(IllegalArgumentException("Tanggal selesai tidak boleh sebelum tanggal mulai."))
         }
+        val todayEpochDay = LocalDate.now().toEpochDay()
+        val existingPlan = plans.value.firstOrNull { it.id == planId }
+        val keepingHistoricalDates = existingPlan != null &&
+            existingPlan.endEpochDay < todayEpochDay &&
+            startEpochDay == existingPlan.startEpochDay &&
+            endEpochDay == existingPlan.endEpochDay
+        if (startEpochDay < todayEpochDay && !keepingHistoricalDates) {
+            return Result.failure(IllegalArgumentException("Tanggal mulai kunjungan tidak boleh di masa lalu."))
+        }
 
         val payload = VisitPlanUpdateDto(
             startDate = LocalDate.ofEpochDay(startEpochDay).toString(),
@@ -137,8 +158,6 @@ class SupabasePlansRepositoryImpl(
             visitorCount = visitorCount.coerceIn(VisitPlan.MIN_VISITORS, VisitPlan.MAX_VISITORS),
             notes = notes.trim().take(VisitPlan.MAX_NOTES_LENGTH)
         )
-
-        val existingPlan = plans.value.firstOrNull { it.id == planId }
 
         return try {
             val saved = client.from("visit_plans")

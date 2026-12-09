@@ -48,7 +48,8 @@ internal fun MainShellScreen(
     container: AppContainer,
     navController: NavController,
     showMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showSnackbar: (AppSnackbarRequest) -> Unit = { showMessage(it.message) }
 ) {
     val coordinator = container.mainShellCoordinator
     val selectedTab by coordinator.selectedTab.collectAsStateWithLifecycle()
@@ -61,7 +62,8 @@ internal fun MainShellScreen(
             profileRepository = container.profileRepository,
             locationProvider = container.locationProvider,
             preferencesRepository = container.preferencesRepository,
-            plansRepository = container.plansRepository
+            plansRepository = container.plansRepository,
+            planReminderScheduler = container.planReminderScheduler
         )
     }
     val exploreFactory = remember(container) {
@@ -84,21 +86,8 @@ internal fun MainShellScreen(
             authRepository = container.authRepository
         )
     }
-    val profileFactory = remember(container) {
-        ProfileViewModel.Factory(
-            profileRepository = container.profileRepository,
-            authRepository = container.authRepository,
-            preferencesRepository = container.preferencesRepository,
-            favoritesRepository = container.favoritesRepository,
-            plansRepository = container.plansRepository,
-            reviewsRepository = container.reviewsRepository,
-            locationProvider = container.locationProvider,
-            planReminderScheduler = container.planReminderScheduler
-        )
-    }
+    val profileFactory = remember(container) { createProfileFactory(container) }
 
-    // Scope all 5 tab ViewModels to the MainShell NavBackStackEntry so switching tabs
-    // never destroys or recreates state and never triggers frame-0 spinner flashes.
     val homeViewModel: HomeViewModel = viewModel(factory = homeFactory)
     val exploreViewModel: ExploreViewModel = viewModel(factory = exploreFactory)
     val plansListViewModel: PlansViewModel = viewModel(factory = plansFactory)
@@ -110,13 +99,13 @@ internal fun MainShellScreen(
         exploreViewModel.applyExternalFilter(
             query = request.query,
             city = request.city,
-            category = request.category
+            category = request.category,
+            sortOptionName = request.sortOptionName,
+            autoFocusSearch = request.autoFocusSearch
         )
         coordinator.consumeExploreFilter(request.requestId)
     }
 
-    // Isolated so STARTED -> RESUMED lifecycle transitions during Back animations
-    // never trigger a full recomposition of Scaffold, BottomNavBar, or the active tab.
     MainShellBackHandler(
         selectedTab = selectedTab,
         onReturnToHome = { coordinator.selectTab(JelajahKotaTab.BERANDA) }
@@ -152,26 +141,30 @@ internal fun MainShellScreen(
                     JelajahKotaTab.BERANDA -> HomeRoute(
                         viewModel = homeViewModel,
                         bottomContentPadding = bottomBarPadding,
+                        reselectEvents = coordinator.reselectEvents,
                         onNavigateToPlaceDetail = { placeId ->
-                            navController.navigate(PlaceDetailDestination(placeId = placeId))
+                            navController.safeNavigate(PlaceDetailDestination(placeId = placeId))
                         },
                         onNavigateToPlans = {
                             coordinator.selectTab(JelajahKotaTab.JADWALKAN)
                         },
                         onNavigateToSettings = {
-                            navController.navigate(SettingsDestination)
+                            navController.safeNavigate(SettingsDestination)
                         },
                         onNavigateToSignIn = {
-                            navController.navigate(SignInDestination)
+                            navController.safeNavigate(SignInDestination())
                         },
                         onNavigateToProfile = {
                             coordinator.selectTab(JelajahKotaTab.PROFILE)
                         },
-                        onNavigateToExplore = { query, city, category ->
+                        onShowSnackbar = showSnackbar,
+                        onNavigateToExplore = { query, city, category, sortOptionName, autoFocusSearch ->
                             exploreViewModel.applyExternalFilter(
                                 query = query,
                                 city = city,
-                                category = category
+                                category = category,
+                                sortOptionName = sortOptionName,
+                                autoFocusSearch = autoFocusSearch
                             )
                             coordinator.selectTab(JelajahKotaTab.EKSPLORASI)
                         }
@@ -180,58 +173,68 @@ internal fun MainShellScreen(
                     JelajahKotaTab.EKSPLORASI -> ExploreRoute(
                         viewModel = exploreViewModel,
                         bottomContentPadding = bottomBarPadding,
+                        reselectEvents = coordinator.reselectEvents,
                         onShowMessage = showMessage,
+                        onShowSnackbar = showSnackbar,
                         onNavigateToPlaceDetail = { placeId ->
-                            navController.navigate(PlaceDetailDestination(placeId = placeId))
+                            navController.safeNavigate(PlaceDetailDestination(placeId = placeId))
                         }
                     )
 
                     JelajahKotaTab.JADWALKAN -> PlansListRoute(
                         viewModel = plansListViewModel,
                         bottomContentPadding = bottomBarPadding,
+                        reselectEvents = coordinator.reselectEvents,
                         onNavigateToPlaceDetail = { placeId ->
-                            navController.navigate(PlaceDetailDestination(placeId = placeId))
+                            navController.safeNavigate(PlaceDetailDestination(placeId = placeId))
+                        },
+                        onNavigateToSchedulePlace = { placeId ->
+                            navController.safeNavigate(DatePickerDestination(placeId = placeId))
                         },
                         onNavigateToExplore = {
                             exploreViewModel.applyExternalFilter()
                             coordinator.selectTab(JelajahKotaTab.EKSPLORASI)
                         },
                         onNavigateToSignIn = {
-                            navController.navigate(SignInDestination)
+                            navController.safeNavigate(SignInDestination())
                         },
-                        onShowMessage = showMessage
+                        onShowMessage = showMessage,
+                        onShowSnackbar = showSnackbar
                     )
 
                     JelajahKotaTab.FAVORIT -> FavoritesRoute(
                         viewModel = favoritesViewModel,
                         bottomContentPadding = bottomBarPadding,
+                        reselectEvents = coordinator.reselectEvents,
                         onNavigateToPlaceDetail = { placeId ->
-                            navController.navigate(PlaceDetailDestination(placeId = placeId))
+                            navController.safeNavigate(PlaceDetailDestination(placeId = placeId))
                         },
                         onNavigateToExplore = {
                             exploreViewModel.applyExternalFilter()
                             coordinator.selectTab(JelajahKotaTab.EKSPLORASI)
                         },
                         onNavigateToSignIn = {
-                            navController.navigate(SignInDestination)
+                            navController.safeNavigate(SignInDestination())
                         },
-                        onShowMessage = showMessage
+                        onShowMessage = showMessage,
+                        onShowSnackbar = showSnackbar
                     )
 
                     JelajahKotaTab.PROFILE -> ProfileRoute(
                         viewModel = profileViewModel,
                         bottomContentPadding = bottomBarPadding,
+                        reselectEvents = coordinator.reselectEvents,
                         onNavigateToSignIn = {
-                            navController.navigate(SignInDestination)
+                            navController.safeNavigate(SignInDestination())
                         },
                         onNavigateToEditProfile = {
-                            navController.navigate(EditProfileDestination)
+                            navController.safeNavigate(EditProfileDestination)
                         },
                         onNavigateToAvatarUpload = {
-                            navController.navigate(AvatarUploadDestination)
+                            navController.safeNavigate(AvatarUploadDestination)
                         },
                         onNavigateToSettings = {
-                            navController.navigate(SettingsDestination)
+                            navController.safeNavigate(SettingsDestination)
                         },
                         onNavigateToFavorites = {
                             coordinator.selectTab(JelajahKotaTab.FAVORIT)
@@ -240,11 +243,14 @@ internal fun MainShellScreen(
                             coordinator.selectTab(JelajahKotaTab.JADWALKAN)
                         },
                         onNavigateToMyReviews = {
-                            navController.navigate(MyReviewsDestination)
+                            navController.safeNavigate(MyReviewsDestination)
                         },
+                        onShowMessage = showMessage,
+                        onShowSnackbar = showSnackbar,
                         onSignedOut = {
+                            showMessage("Berhasil keluar dari akun.")
                             coordinator.resetToHome()
-                            navController.navigate(SignInDestination) {
+                            navController.safeNavigate(SignInDestination()) {
                                 popUpTo(0) { inclusive = true }
                             }
                         }

@@ -166,6 +166,11 @@ class GalleryRepositoryImpl(
         return Result.success(updated)
     }
 
+    override suspend fun purgeCachedUserPhotos(userId: String) {
+        if (userId.isBlank()) return
+        photos.update { current -> current.filterNot { it.userId == userId } }
+    }
+
     override suspend fun deletePhoto(photo: VisitorPhoto): Result<Unit> {
         val activeUser = sessionStore.currentUser.value
             ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))

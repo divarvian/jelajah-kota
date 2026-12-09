@@ -29,34 +29,46 @@ class SupabaseFavoritesRepositoryImpl(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val favoriteIds = MutableStateFlow<Set<String>>(emptySet())
+    @Volatile
+    private var lastLoadedUserId: String? = null
 
     init {
         scope.launch {
             authRepository.getCurrentUser().collect { user ->
                 if (user == null) {
+                    lastLoadedUserId = null
                     favoriteIds.value = emptySet()
                 } else {
+                    if (lastLoadedUserId != null && lastLoadedUserId != user.id) {
+                        favoriteIds.value = emptySet()
+                    }
+                    lastLoadedUserId = user.id
                     refreshFavorites(user.id)
                 }
             }
         }
     }
 
-    override suspend fun refresh() {
-        val userId = authRepository.currentUserIdOrNull() ?: return
-        refreshFavorites(userId)
+    override suspend fun refresh(): Result<Unit> {
+        val userId = authRepository.currentUserIdOrNull() ?: return Result.success(Unit)
+        return refreshFavorites(userId)
     }
 
-    private suspend fun refreshFavorites(userId: String) {
-        try {
+    private suspend fun refreshFavorites(userId: String): Result<Unit> {
+        return try {
             val rows = client.from("favorites")
                 .select { filter { eq("user_id", userId) } }
                 .decodeList<FavoriteDto>()
             favoriteIds.value = rows.map { it.placeId }.toSet()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            // Keep last known set on transient network error
+        } catch (e: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat daftar favorit.")
+                )
+            )
         }
     }
 

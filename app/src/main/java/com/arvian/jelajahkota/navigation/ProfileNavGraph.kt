@@ -10,7 +10,7 @@ import com.arvian.jelajahkota.feature.profile.EditProfileRoute
 import com.arvian.jelajahkota.feature.profile.ProfileViewModel
 import com.arvian.jelajahkota.feature.profile.SettingsRoute
 
-private fun createProfileFactory(container: AppContainer): ProfileViewModel.Factory =
+internal fun createProfileFactory(container: AppContainer): ProfileViewModel.Factory =
     ProfileViewModel.Factory(
         profileRepository = container.profileRepository,
         authRepository = container.authRepository,
@@ -25,7 +25,8 @@ private fun createProfileFactory(container: AppContainer): ProfileViewModel.Fact
 internal fun NavGraphBuilder.profileNavGraph(
     navController: NavController,
     container: AppContainer,
-    showMessage: (String) -> Unit
+    showMessage: (String) -> Unit,
+    showSnackbar: (AppSnackbarRequest) -> Unit = { showMessage(it.message) }
 ) {
     composable<SettingsDestination> {
         val profileViewModel: ProfileViewModel = viewModel(factory = createProfileFactory(container))
@@ -34,11 +35,12 @@ internal fun NavGraphBuilder.profileNavGraph(
             onNavigateBack = { navController.safePopBackStack() },
             onAccountDeleted = {
                 container.mainShellCoordinator.resetToHome()
-                navController.navigate(SignInDestination) {
+                navController.safeNavigate(SignInDestination()) {
                     popUpTo(0) { inclusive = true }
                 }
             },
-            onShowMessage = showMessage
+            onShowMessage = showMessage,
+            onShowSnackbar = showSnackbar
         )
     }
 

@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -24,10 +26,11 @@ import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.domain.validation.ProfileValidator
 
 /**
- * Consistent user avatar across Home, Profile, Avatar Upload, and Reviews:
+ * Consistent user avatar across Home, Profile, Avatar Upload, Gallery, and Reviews:
  * - Renders the user's real uploaded photo when [avatarUrl] is present.
- * - Renders a clean monogram initial badge (e.g. "AD") for signed-in users without a photo.
- * - Renders the standard [Icons.Rounded.Person] icon inside [primaryContainer] for Guest users.
+ * - Renders a cleanly scaled monogram badge (1 initial when size < 24dp, 1–2 initials otherwise).
+ * - Renders [Icons.Rounded.Person] inside [primaryContainer] for Guest users.
+ * - Uses [clearAndSetSemantics] so decorative avatars never leak raw monogram letters to TalkBack.
  */
 @Composable
 fun JelajahKotaUserAvatar(
@@ -40,7 +43,8 @@ fun JelajahKotaUserAvatar(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val cleanUrl = avatarUrl?.trim().takeIf { !it.isNullOrBlank() && !it.startsWith("local://") }
-    val initials = ProfileValidator.initialsForName(fullName)
+    val rawInitials = ProfileValidator.initialsForName(fullName)
+    val displayInitials = if (size < 24.dp) rawInitials.take(1) else rawInitials
 
     Box(
         modifier = modifier
@@ -53,7 +57,12 @@ fun JelajahKotaUserAvatar(
                 } else {
                     Modifier
                 }
-            ),
+            )
+            .clearAndSetSemantics {
+                if (!contentDescription.isNullOrBlank()) {
+                    this.contentDescription = contentDescription
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         when {
@@ -61,25 +70,27 @@ fun JelajahKotaUserAvatar(
                 JelajahKotaAsyncImage(
                     imageUrl = cleanUrl,
                     fallbackResId = 0,
-                    contentDescription = contentDescription,
+                    contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            initials.isNotBlank() -> {
-                val fontSizeSp = (size.value * 0.36f).coerceIn(13f, 44f).sp
+            displayInitials.isNotBlank() -> {
+                val fontSizeSp = (size.value * 0.38f).coerceIn(8f, 44f).sp
                 Text(
-                    text = initials,
+                    text = displayInitials,
                     fontFamily = JosefinSans,
                     fontWeight = FontWeight.Bold,
                     fontSize = fontSizeSp,
+                    maxLines = 1,
+                    softWrap = false,
                     color = colorScheme.onPrimaryContainer
                 )
             }
             else -> {
                 Icon(
                     imageVector = Icons.Rounded.Person,
-                    contentDescription = contentDescription,
+                    contentDescription = null,
                     tint = colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(size * 0.52f)
                 )

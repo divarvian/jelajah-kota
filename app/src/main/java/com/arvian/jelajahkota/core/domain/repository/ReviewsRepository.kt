@@ -13,11 +13,13 @@ interface ReviewsRepository {
     fun getReviewMetricsForPlace(placeId: String): Flow<ReviewMetrics>
     fun hasMoreReviewsForPlace(placeId: String): Flow<Boolean> = flowOf(false)
     fun hasLoadedReviewsForPlace(placeId: String): Flow<Boolean> = flowOf(true)
+    fun hasLoadedMyReviews(): Flow<Boolean> = flowOf(true)
 
-    suspend fun refreshReviewsForPlace(placeId: String) = Unit
-    suspend fun loadMoreReviewsForPlace(placeId: String) = Unit
-    suspend fun refreshMyReviews() = Unit
+    suspend fun refreshReviewsForPlace(placeId: String): Result<Unit> = Result.success(Unit)
+    suspend fun loadMoreReviewsForPlace(placeId: String): Result<Unit> = Result.success(Unit)
+    suspend fun refreshMyReviews(): Result<Unit> = Result.success(Unit)
     suspend fun syncAuthorProfile(userId: String, fullName: String, avatarUrl: String?) = Unit
+    suspend fun purgeCachedUserContent(userId: String) = Unit
 
     suspend fun submitReview(review: Review): Result<Review>
     suspend fun updateReview(reviewId: String, rating: Double, content: String): Result<Review>

@@ -23,36 +23,31 @@ val JelajahKotaTypography = Typography(
         fontFamily = JosefinSans,
         fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
-        lineHeight = 42.sp,
-        color = DarkText
+        lineHeight = 42.sp
     ),
     headlineMedium = TextStyle(
         fontFamily = JosefinSans,
         fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
-        lineHeight = 36.sp,
-        color = DarkText
+        lineHeight = 36.sp
     ),
     titleMedium = TextStyle(
         fontFamily = JosefinSans,
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
-        lineHeight = 22.sp,
-        color = DarkText
+        lineHeight = 22.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = Lato,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
-        lineHeight = 24.sp,
-        color = SubtitleText
+        lineHeight = 24.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = Lato,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 20.sp,
-        color = SubtitleText
+        lineHeight = 20.sp
     ),
     labelLarge = TextStyle(
         fontFamily = Lato,

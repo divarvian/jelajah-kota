@@ -7,7 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -38,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -51,8 +54,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,7 +102,7 @@ fun JelajahKotaBottomNavBar(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val inactiveColor = colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+    val inactiveColor = colorScheme.onSurfaceVariant.copy(alpha = 0.82f)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -123,7 +124,8 @@ fun JelajahKotaBottomNavBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(68.dp)
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = 4.dp)
+                    .selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 JelajahKotaTab.entries.forEach { tab ->
@@ -176,11 +178,11 @@ fun JelajahKotaBottomNavBar(
                             .weight(1f)
                             .fillMaxHeight()
                             .semantics(mergeDescendants = true) {
-                                role = Role.Tab
-                                selected = isSelected
                                 contentDescription = label
                             }
-                            .clickable(
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.Tab,
                                 interactionSource = interactionSource,
                                 indication = null,
                                 onClick = {
@@ -201,7 +203,16 @@ fun JelajahKotaBottomNavBar(
                             }
                         ) {
                             Box(
-                                modifier = Modifier.size(width = 58.dp, height = 32.dp),
+                                modifier = Modifier
+                                    .size(width = 58.dp, height = 32.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .indication(
+                                        interactionSource = interactionSource,
+                                        indication = ripple(
+                                            bounded = true,
+                                            color = colorScheme.primary.copy(alpha = 0.16f)
+                                        )
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
@@ -233,7 +244,7 @@ fun JelajahKotaBottomNavBar(
                             Text(
                                 text = label,
                                 fontFamily = Lato,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                 fontSize = 11.sp,
                                 lineHeight = 13.sp,
                                 color = labelColor,

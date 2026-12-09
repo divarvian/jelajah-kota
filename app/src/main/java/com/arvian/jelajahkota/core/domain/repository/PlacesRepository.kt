@@ -23,5 +23,6 @@ interface PlacesRepository {
     fun getCachedPlaceById(id: String): Place? = getCachedPlaces().find { it.id == id }
 
     /** Refreshes catalog data from the remote backend when online. */
-    suspend fun refresh() = Unit
+    suspend fun refresh(): Result<Unit> = Result.success(Unit)
+    fun hasCompletedInitialSync(): Flow<Boolean> = kotlinx.coroutines.flow.flowOf(true)
 }

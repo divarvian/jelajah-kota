@@ -9,11 +9,13 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,7 +25,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination
@@ -32,29 +33,47 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTab
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.domain.model.AppSettings
 import com.arvian.jelajahkota.di.AppContainer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun JelajahKotaAppRoot(
     container: AppContainer,
     appSettings: AppSettings,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    deepLinkTab: JelajahKotaTab? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+    onBootstrapReady: () -> Unit = {}
 ) {
     val isOnboardingCompleted by container.preferencesRepository
         .isOnboardingCompleted()
         .collectAsStateWithLifecycle(initialValue = null)
+    val isAuthInitialized by container.authRepository
+        .isAuthInitialized()
+        .collectAsStateWithLifecycle(initialValue = false)
+
+    // Safety cap so an offline / slow session restore never holds the OS splash screen > 1.8s
+    var authBootstrapTimedOut by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(1800L)
+        authBootstrapTimedOut = true
+    }
 
     var initialStartDestination by remember { mutableStateOf<Any?>(null) }
-    LaunchedEffect(isOnboardingCompleted) {
-        if (initialStartDestination == null && isOnboardingCompleted != null) {
-            initialStartDestination = if (isOnboardingCompleted == true) {
+    LaunchedEffect(isOnboardingCompleted, isAuthInitialized, authBootstrapTimedOut) {
+        val onboardingDone = isOnboardingCompleted ?: return@LaunchedEffect
+        val authReady = !onboardingDone || isAuthInitialized || authBootstrapTimedOut
+        if (initialStartDestination == null && authReady) {
+            initialStartDestination = if (onboardingDone) {
                 MainShellDestination
             } else {
                 SplashDestination
             }
+            onBootstrapReady()
         }
     }
 
@@ -66,11 +85,35 @@ fun JelajahKotaAppRoot(
         val coroutineScope = rememberCoroutineScope()
         val snackbarHostState = remember { SnackbarHostState() }
 
-        val showMessage: (String) -> Unit = remember(coroutineScope, snackbarHostState) {
-            { message ->
+        LaunchedEffect(deepLinkTab) {
+            val target = deepLinkTab ?: return@LaunchedEffect
+            navController.navigateToMainTab(
+                coordinator = container.mainShellCoordinator,
+                tab = target
+            )
+            onDeepLinkConsumed()
+        }
+
+        val showSnackbar: (AppSnackbarRequest) -> Unit = remember(coroutineScope, snackbarHostState) {
+            { request ->
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar(message)
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val result = snackbarHostState.showSnackbar(
+                        message = request.message,
+                        actionLabel = request.actionLabel,
+                        withDismissAction = request.actionLabel == null,
+                        duration = request.duration
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        request.onAction?.invoke()
+                    }
                 }
+            }
+        }
+
+        val showMessage: (String) -> Unit = remember(showSnackbar) {
+            { message ->
+                showSnackbar(AppSnackbarRequest(message = message))
             }
         }
 
@@ -124,8 +167,6 @@ fun JelajahKotaAppRoot(
                         )
                     }
                 },
-                // Override Navigation Compose 2.10 default scaleOut() ("shrink to center") so
-                // Android 16 gesture & hardware Back always slide out cleanly like native apps.
                 predictivePopEnterTransition = { _ ->
                     if (initialState.destination.isRootAuthOrIntro() || targetState.destination.isRootAuthOrIntro()) {
                         fadeIn(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing))
@@ -161,13 +202,15 @@ fun JelajahKotaAppRoot(
                     MainShellScreen(
                         container = container,
                         navController = navController,
-                        showMessage = showMessage
+                        showMessage = showMessage,
+                        showSnackbar = showSnackbar
                     )
                 }
                 placesNavGraph(
                     navController = navController,
                     container = container,
-                    showMessage = showMessage
+                    showMessage = showMessage,
+                    showSnackbar = showSnackbar
                 )
                 plansNavGraph(
                     navController = navController,
@@ -177,17 +220,20 @@ fun JelajahKotaAppRoot(
                 reviewsNavGraph(
                     navController = navController,
                     container = container,
-                    showMessage = showMessage
+                    showMessage = showMessage,
+                    showSnackbar = showSnackbar
                 )
                 galleryNavGraph(
                     navController = navController,
                     container = container,
-                    showMessage = showMessage
+                    showMessage = showMessage,
+                    showSnackbar = showSnackbar
                 )
                 profileNavGraph(
                     navController = navController,
                     container = container,
-                    showMessage = showMessage
+                    showMessage = showMessage,
+                    showSnackbar = showSnackbar
                 )
             }
 
@@ -208,13 +254,14 @@ private fun AppSnackbarHost(
     modifier: Modifier = Modifier
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val isMainShell = navBackStackEntry?.destination.isMainShell()
+    val bottomPadding = navBackStackEntry?.destination.snackbarBottomPadding()
 
     SnackbarHost(
         hostState = snackbarHostState,
         modifier = modifier
             .navigationBarsPadding()
-            .padding(bottom = if (isMainShell) 76.dp else 16.dp)
+            .imePadding()
+            .padding(bottom = bottomPadding)
     )
 }
 

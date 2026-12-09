@@ -31,19 +31,19 @@ internal fun NavGraphBuilder.onboardingNavGraph(
             viewModel = onboardingViewModel,
             onNavigateToMain = {
                 container.mainShellCoordinator.resetToHome()
-                navController.navigate(MainShellDestination) {
+                navController.safeNavigate(MainShellDestination) {
                     popUpTo(OnboardingDestination) { inclusive = true }
                 }
             },
             onNavigateToSignIn = {
                 // Pop Onboarding from backstack so SignIn never navigates back to Onboarding.
                 // Onboarding remains incomplete until user authenticates or continues as Guest.
-                navController.navigate(SignInDestination) {
+                navController.safeNavigate(SignInDestination()) {
                     popUpTo(OnboardingDestination) { inclusive = true }
                 }
             },
             onNavigateToSignUp = {
-                navController.navigate(SignUpDestination) {
+                navController.safeNavigate(SignUpDestination) {
                     popUpTo(OnboardingDestination) { inclusive = true }
                 }
             }

@@ -40,14 +40,3 @@ sealed interface SignUpOutcome {
     data class SignedIn(val user: User) : SignUpOutcome
     data class EmailConfirmationRequired(val email: String) : SignUpOutcome
 }
-
-data class PasswordValidation(
-    val hasMinLength: Boolean = false,
-    val hasUpperAndLower: Boolean = false,
-    val hasNumber: Boolean = false,
-    val hasSymbol: Boolean = false,
-    val isMatching: Boolean = false
-) {
-    val isValid: Boolean
-        get() = hasMinLength && hasUpperAndLower && hasNumber && hasSymbol && isMatching
-}

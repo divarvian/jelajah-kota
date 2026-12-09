@@ -89,8 +89,18 @@ class DefaultAppContainer(context: Context) : AppContainer {
         WorkManagerPlanReminderScheduler(appContext)
     }
 
+    private suspend fun handleAccountDeleted(deletedUserId: String) {
+        reviewsRepository.purgeCachedUserContent(deletedUserId)
+        galleryRepository.purgeCachedUserPhotos(deletedUserId)
+        placesRepository.refresh()
+    }
+
     private val supabaseAuthRepo: SupabaseAuthRepositoryImpl by lazy {
-        SupabaseAuthRepositoryImpl(supabaseProvider.client, dispatchers)
+        SupabaseAuthRepositoryImpl(
+            client = supabaseProvider.client,
+            dispatchers = dispatchers,
+            onAccountDeleted = ::handleAccountDeleted
+        )
     }
 
     override val preferencesRepository: UserPreferencesRepository by lazy {
@@ -109,7 +119,10 @@ class DefaultAppContainer(context: Context) : AppContainer {
         if (isSupabaseEnabled) {
             supabaseAuthRepo
         } else {
-            AuthRepositoryImpl(localSessionStore)
+            AuthRepositoryImpl(
+                sessionStore = localSessionStore,
+                onAccountDeleted = ::handleAccountDeleted
+            )
         }
     }
 
@@ -117,7 +130,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
         if (isSupabaseEnabled) {
             SupabasePlansRepositoryImpl(supabaseProvider.client, supabaseAuthRepo, dispatchers)
         } else {
-            PlansRepositoryImpl()
+            PlansRepositoryImpl(localSessionStore)
         }
     }
 
@@ -130,7 +143,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
                 dispatchers
             )
         } else {
-            FavoritesRepositoryImpl(placesRepository)
+            FavoritesRepositoryImpl(placesRepository, localSessionStore)
         }
     }
 

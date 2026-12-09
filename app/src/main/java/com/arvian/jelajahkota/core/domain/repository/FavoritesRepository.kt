@@ -7,6 +7,6 @@ interface FavoritesRepository {
     fun getFavoritePlaceIds(): Flow<Set<String>>
     fun getFavoritePlaces(): Flow<List<Place>>
     fun isFavorite(placeId: String): Flow<Boolean>
-    suspend fun refresh() = Unit
+    suspend fun refresh(): Result<Unit> = Result.success(Unit)
     suspend fun toggleFavorite(placeId: String): Result<Boolean>
 }

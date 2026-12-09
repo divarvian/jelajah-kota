@@ -8,6 +8,7 @@ import com.arvian.jelajahkota.core.data.supabase.dto.SupabaseMappers.toDomain
 import com.arvian.jelajahkota.core.domain.model.SignUpOutcome
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
+import com.arvian.jelajahkota.core.domain.validation.AuthValidator
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.OtpType
 import io.github.jan.supabase.auth.auth
@@ -31,11 +32,13 @@ import kotlinx.serialization.json.put
 
 class SupabaseAuthRepositoryImpl(
     private val client: SupabaseClient,
-    dispatchers: DispatcherProvider = DefaultDispatcherProvider()
+    dispatchers: DispatcherProvider = DefaultDispatcherProvider(),
+    private val onAccountDeleted: (suspend (String) -> Unit)? = null
 ) : AuthRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val _currentUser = MutableStateFlow<User?>(null)
+    private val _isAuthInitialized = MutableStateFlow(false)
     val currentUserState: Flow<User?> = _currentUser.asStateFlow()
 
     init {
@@ -45,9 +48,14 @@ class SupabaseAuthRepositoryImpl(
                     is SessionStatus.Authenticated -> {
                         val authUser = status.session.user ?: client.auth.currentUserOrNull()
                         _currentUser.value = authUser?.let { loadOrBuildUser(it) }
+                        _isAuthInitialized.value = true
                     }
                     is SessionStatus.NotAuthenticated -> {
                         _currentUser.value = null
+                        _isAuthInitialized.value = true
+                    }
+                    is SessionStatus.RefreshFailure -> {
+                        _isAuthInitialized.value = true
                     }
                     else -> Unit
                 }
@@ -207,13 +215,19 @@ class SupabaseAuthRepositoryImpl(
     }
 
     override suspend fun resetPassword(email: String, newPassword: String): Result<Unit> {
-        if (newPassword.length < 8) {
-            return Result.failure(IllegalArgumentException("Kata sandi minimal 8 karakter."))
+        val passwordCheck = AuthValidator.evaluatePassword(newPassword)
+        if (!passwordCheck.isValid) {
+            return Result.failure(
+                IllegalArgumentException(passwordCheck.firstErrorMessage ?: "Kata sandi tidak memenuhi syarat.")
+            )
         }
         return try {
             client.auth.updateUser {
                 password = newPassword
             }
+            // Sign out recovery session so user explicitly signs in with their new password
+            runCatching { client.auth.signOut() }
+            _currentUser.value = null
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -232,8 +246,11 @@ class SupabaseAuthRepositoryImpl(
         if (currentPassword.isBlank()) {
             return Result.failure(IllegalArgumentException("Kata sandi saat ini wajib diisi."))
         }
-        if (newPassword.length < 8) {
-            return Result.failure(IllegalArgumentException("Kata sandi baru minimal 8 karakter."))
+        val passwordCheck = AuthValidator.evaluatePassword(newPassword)
+        if (!passwordCheck.isValid) {
+            return Result.failure(
+                IllegalArgumentException(passwordCheck.firstErrorMessage ?: "Kata sandi baru tidak memenuhi syarat.")
+            )
         }
         if (currentPassword == newPassword) {
             return Result.failure(IllegalArgumentException("Kata sandi baru harus berbeda dari kata sandi saat ini."))
@@ -264,7 +281,8 @@ class SupabaseAuthRepositoryImpl(
 
     override suspend fun deleteAccount(): Result<Unit> {
         val session = client.auth.currentSessionOrNull()
-        if (session == null || currentUserIdOrNull() == null) {
+        val deletedUserId = currentUserIdOrNull()
+        if (session == null || deletedUserId == null) {
             return Result.failure(IllegalStateException("Sesi login Anda telah berakhir. Silakan masuk kembali."))
         }
 
@@ -277,6 +295,7 @@ class SupabaseAuthRepositoryImpl(
             }
             runCatching { client.auth.signOut() }
             _currentUser.value = null
+            runCatching { onAccountDeleted?.invoke(deletedUserId) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -293,6 +312,10 @@ class SupabaseAuthRepositoryImpl(
     }
 
     override fun getCurrentUser(): Flow<User?> = _currentUser.asStateFlow()
+
+    override fun currentUserSnapshot(): User? = _currentUser.value
+
+    override fun isAuthInitialized(): Flow<Boolean> = _isAuthInitialized.asStateFlow()
 
     override suspend fun signOut(): Result<Unit> {
         return try {

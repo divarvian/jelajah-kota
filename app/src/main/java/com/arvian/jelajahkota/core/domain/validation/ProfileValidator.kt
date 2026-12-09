@@ -129,13 +129,13 @@ object ProfileValidator {
         if (trimmed.isEmpty()) return "" to null
         val stripped = trimmed.replace(Regex("[\\s\\-()]+"), "")
         val normalized = when {
-            stripped.startsWith("0") && stripped.length >= 9 -> "+62${stripped.substring(1)}"
+            stripped.startsWith("0") && stripped.length >= 2 -> "+62${stripped.substring(1)}"
             else -> stripped
         }
         return if (phoneRegex.matches(normalized)) {
             normalized to null
         } else {
-            normalized to "Gunakan format nomor HP valid (9–15 digit, contoh: 081234567890 atau +6281234567890)."
+            normalized to "Gunakan nomor HP valid (9–14 digit awalan 0, atau 9–15 digit awalan +62)."
         }
     }
 

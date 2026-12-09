@@ -15,7 +15,9 @@ import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.storage.storage
 import io.ktor.http.ContentType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 
 /**
  * Column-safe Supabase [ProfileRepository]:
@@ -117,16 +119,27 @@ class SupabaseProfileRepositoryImpl(
                 newStoragePath = newStoragePath
             )
             if (result.isFailure) {
-                runCatching { bucket.delete(newStoragePath) }
+                withContext(NonCancellable) {
+                    runCatching { bucket.delete(newStoragePath) }
+                }
             } else {
-                deletePreviousAvatarIfDifferent(activeUser, keepPath = newStoragePath)
+                withContext(NonCancellable) {
+                    deletePreviousAvatarIfDifferent(activeUser, keepPath = newStoragePath)
+                }
             }
             result
         } catch (e: CancellationException) {
+            if (uploaded) {
+                withContext(NonCancellable) {
+                    runCatching { bucket.delete(newStoragePath) }
+                }
+            }
             throw e
         } catch (e: Throwable) {
             if (uploaded) {
-                runCatching { bucket.delete(newStoragePath) }
+                withContext(NonCancellable) {
+                    runCatching { bucket.delete(newStoragePath) }
+                }
             }
             Result.failure(
                 IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Gagal mengunggah foto profil."))

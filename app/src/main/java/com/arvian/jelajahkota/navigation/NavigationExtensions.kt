@@ -2,6 +2,7 @@ package com.arvian.jelajahkota.navigation
 
 import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavController
+import androidx.navigation.NavOptionsBuilder
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTab
 
 /**
@@ -9,6 +10,21 @@ import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTab
  * Prevents rendering a Back button on root destinations (such as SignIn after Onboarding/Logout).
  */
 internal fun NavController.canNavigateBack(): Boolean = previousBackStackEntry != null
+
+/**
+ * Safely navigates forward only when the current entry is RESUMED, preventing duplicate
+ * destinations from rapid double-taps. Defaults to [NavOptionsBuilder.launchSingleTop] = true.
+ */
+internal fun <T : Any> NavController.safeNavigate(
+    route: T,
+    builder: NavOptionsBuilder.() -> Unit = { launchSingleTop = true }
+) {
+    val currentEntry = currentBackStackEntry
+    if (currentEntry != null && !currentEntry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+        return
+    }
+    navigate(route, builder)
+}
 
 /**
  * Safely pops the current destination only when another entry exists beneath it AND the
@@ -35,7 +51,9 @@ internal fun NavController.navigateToMainTab(
         coordinator.openExploreWithFilter(
             query = exploreFilter.query,
             city = exploreFilter.city,
-            category = exploreFilter.category
+            category = exploreFilter.category,
+            sortOptionName = exploreFilter.sortOptionName,
+            autoFocusSearch = exploreFilter.autoFocusSearch
         )
     } else {
         coordinator.selectTab(tab)

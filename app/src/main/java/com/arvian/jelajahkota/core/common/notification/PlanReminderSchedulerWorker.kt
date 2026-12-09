@@ -53,7 +53,9 @@ class PlanReminderWorker(
         }
 
         val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_TAB, TAB_PLANS)
+            putExtra(EXTRA_PLAN_ID, planId)
         }
         val pendingIntent = PendingIntent.getActivity(
             applicationContext,
@@ -86,6 +88,9 @@ class PlanReminderWorker(
         const val KEY_PLACE_NAME = "place_name"
         const val KEY_START_DATE_LABEL = "start_date_label"
         const val KEY_IS_DAY_BEFORE = "is_day_before"
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
+        const val EXTRA_PLAN_ID = "extra_plan_id"
+        const val TAB_PLANS = "JADWALKAN"
 
         fun ensureChannel(context: Context) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager

@@ -3,6 +3,7 @@ package com.arvian.jelajahkota.core.data.supabase.repository
 import com.arvian.jelajahkota.core.common.dispatcher.DefaultDispatcherProvider
 import com.arvian.jelajahkota.core.common.dispatcher.DispatcherProvider
 import com.arvian.jelajahkota.core.data.repository.PlacesRepositoryImpl
+import com.arvian.jelajahkota.core.data.supabase.SupabaseErrorMapper
 import com.arvian.jelajahkota.core.data.supabase.dto.CategoryDto
 import com.arvian.jelajahkota.core.data.supabase.dto.CityDto
 import com.arvian.jelajahkota.core.data.supabase.dto.PlaceDto
@@ -42,6 +43,7 @@ class SupabasePlacesRepositoryImpl(
     private val citiesState = MutableStateFlow(fallbackLocal.getCachedCityDestinations())
     private val categoriesState = MutableStateFlow(fallbackLocal.getCachedCategories())
     private val placesState = MutableStateFlow(fallbackLocal.getCachedPlaces())
+    private val initialSyncCompleted = MutableStateFlow(false)
 
     init {
         scope.launch {
@@ -49,8 +51,8 @@ class SupabasePlacesRepositoryImpl(
         }
     }
 
-    suspend fun refreshFromRemote() {
-        try {
+    suspend fun refreshFromRemote(): Result<Unit> {
+        return try {
             coroutineScope {
                 val citiesDeferred = async {
                     client.from("cities")
@@ -95,16 +97,24 @@ class SupabasePlacesRepositoryImpl(
                     placesState.value = mappedPlaces
                 }
             }
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            // Retain local curated Malang fallback when offline or unmigrated
+        } catch (e: Throwable) {
+            // Retain local curated Malang fallback when offline or unmigrated, but surface failure
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat pembaruan katalog destinasi.")
+                )
+            )
+        } finally {
+            initialSyncCompleted.value = true
         }
     }
 
-    override suspend fun refresh() {
-        refreshFromRemote()
-    }
+    override suspend fun refresh(): Result<Unit> = refreshFromRemote()
+
+    override fun hasCompletedInitialSync(): Flow<Boolean> = initialSyncCompleted.asStateFlow()
 
     override fun getCityDestinations(): Flow<List<CityDestination>> =
         combine(citiesState, placesState) { cities, places ->

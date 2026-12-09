@@ -6,7 +6,8 @@ import com.arvian.jelajahkota.core.domain.model.ReviewReportReason
 import com.arvian.jelajahkota.core.domain.repository.ReviewsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
@@ -115,15 +116,42 @@ class ReviewsRepositoryImpl(
         )
     )
 
-    override fun getReviewsForPlace(placeId: String): Flow<List<Review>> =
-        reviews.map { list -> list.filter { it.placeId == placeId } }
+    private val helpfulVotesByUser = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    private val reportedByUser = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
 
-    override fun getAllReviews(): Flow<List<Review>> = reviews.asStateFlow()
+    private fun activeScopeKey(): String = sessionStore?.currentUser?.value?.id ?: "_local_default"
+
+    private fun decoratedReviewsFlow(): Flow<List<Review>> {
+        val userFlow = sessionStore?.currentUser ?: flowOf(null)
+        return combine(reviews, userFlow, helpfulVotesByUser, reportedByUser) { list, user, votesMap, reportsMap ->
+            val key = if (sessionStore == null) "_local_default" else user?.id
+            val userVotes = if (key == null) emptySet() else votesMap[key].orEmpty()
+            val userReports = if (key == null) emptySet() else reportsMap[key].orEmpty()
+            list.map { r ->
+                r.copy(
+                    isHelpfulByMe = r.id in userVotes,
+                    isReportedByMe = r.id in userReports
+                )
+            }
+        }
+    }
+
+    override fun getReviewsForPlace(placeId: String): Flow<List<Review>> =
+        decoratedReviewsFlow().map { list -> list.filter { it.placeId == placeId } }
+
+    override fun getAllReviews(): Flow<List<Review>> = decoratedReviewsFlow()
 
     override fun getReviewsByUser(userId: String): Flow<List<Review>> =
-        reviews.map { list ->
+        decoratedReviewsFlow().map { list ->
             if (userId.isBlank()) emptyList() else list.filter { it.userId == userId }
         }
+
+    override suspend fun purgeCachedUserContent(userId: String) {
+        if (userId.isBlank()) return
+        reviews.update { current -> current.filterNot { it.userId == userId } }
+        helpfulVotesByUser.update { it - userId }
+        reportedByUser.update { it - userId }
+    }
 
     override fun getReviewMetricsForPlace(placeId: String): Flow<ReviewMetrics> =
         getReviewsForPlace(placeId).map { placeReviews ->
@@ -232,15 +260,23 @@ class ReviewsRepositoryImpl(
         val target = reviews.value.firstOrNull { it.id == reviewId }
             ?: return Result.failure(NoSuchElementException("Ulasan tidak ditemukan."))
         val activeUserId = sessionStore?.currentUser?.value?.id
+        if (sessionStore != null && activeUserId == null) {
+            return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu untuk menilai ulasan."))
+        }
         if (activeUserId != null && target.userId == activeUserId) {
             return Result.failure(IllegalArgumentException("Anda tidak dapat menandai ulasan sendiri sebagai membantu."))
         }
-        val next = !target.isHelpfulByMe
+        val scopeKey = activeScopeKey()
+        val wasHelpful = reviewId in helpfulVotesByUser.value[scopeKey].orEmpty()
+        val next = !wasHelpful
+        helpfulVotesByUser.update { byUser ->
+            val current = byUser[scopeKey].orEmpty()
+            byUser + (scopeKey to if (next) current + reviewId else current - reviewId)
+        }
         reviews.update { current ->
             current.map { existing ->
                 if (existing.id == reviewId) {
                     existing.copy(
-                        isHelpfulByMe = next,
                         helpfulCount = (existing.helpfulCount + if (next) 1 else -1).coerceAtLeast(0)
                     )
                 } else {
@@ -259,16 +295,18 @@ class ReviewsRepositoryImpl(
         val target = reviews.value.firstOrNull { it.id == reviewId }
             ?: return Result.failure(NoSuchElementException("Ulasan tidak ditemukan."))
         val activeUserId = sessionStore?.currentUser?.value?.id
+        if (sessionStore != null && activeUserId == null) {
+            return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu untuk melaporkan ulasan."))
+        }
         if (activeUserId != null && target.userId == activeUserId) {
             return Result.failure(IllegalArgumentException("Anda tidak dapat melaporkan ulasan milik sendiri."))
         }
-        if (target.isReportedByMe) {
+        val scopeKey = activeScopeKey()
+        if (reviewId in reportedByUser.value[scopeKey].orEmpty()) {
             return Result.failure(IllegalStateException("Anda sudah pernah melaporkan ulasan ini."))
         }
-        reviews.update { current ->
-            current.map { existing ->
-                if (existing.id == reviewId) existing.copy(isReportedByMe = true) else existing
-            }
+        reportedByUser.update { byUser ->
+            byUser + (scopeKey to (byUser[scopeKey].orEmpty() + reviewId))
         }
         return Result.success(Unit)
     }

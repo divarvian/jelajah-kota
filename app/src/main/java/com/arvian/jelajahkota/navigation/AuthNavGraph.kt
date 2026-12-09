@@ -26,11 +26,13 @@ internal fun NavGraphBuilder.authNavGraph(
     coroutineScope: CoroutineScope,
     showMessage: (String) -> Unit
 ) {
-    composable<SignInDestination> {
+    composable<SignInDestination> { backStackEntry ->
+        val destination: SignInDestination = backStackEntry.toRoute()
         val signInViewModel: SignInViewModel = viewModel(
             factory = SignInViewModel.Factory(
                 authRepository = container.authRepository,
-                preferencesRepository = container.preferencesRepository
+                preferencesRepository = container.preferencesRepository,
+                initialEmail = destination.initialEmail
             )
         )
         val canNavigateBack = navController.canNavigateBack()
@@ -38,19 +40,25 @@ internal fun NavGraphBuilder.authNavGraph(
         SignInRoute(
             viewModel = signInViewModel,
             canNavigateBack = canNavigateBack,
-            onNavigateBack = { navController.safePopBackStack() },
+            onNavigateBack = {
+                container.mainShellCoordinator.clearPendingPostAuthAction()
+                navController.safePopBackStack()
+            },
             onNavigateToSignUp = {
-                navController.navigate(SignUpDestination) {
-                    popUpTo(SignInDestination) { inclusive = true }
+                navController.safeNavigate(SignUpDestination) {
+                    popUpTo<SignInDestination> { inclusive = true }
                 }
             },
-            onNavigateToForgotPassword = { navController.navigate(ForgotPasswordDestination) },
+            onNavigateToForgotPassword = {
+                navController.safeNavigate(ForgotPasswordDestination)
+            },
             onContinueAsGuest = {
+                container.mainShellCoordinator.clearPendingPostAuthAction()
                 coroutineScope.launch {
                     container.preferencesRepository.setOnboardingCompleted(true)
                 }
                 container.mainShellCoordinator.resetToHome()
-                navController.navigate(MainShellDestination) {
+                navController.safeNavigate(MainShellDestination) {
                     popUpTo(0) { inclusive = true }
                 }
             },
@@ -60,10 +68,11 @@ internal fun NavGraphBuilder.authNavGraph(
                 }
                 showMessage("Selamat datang kembali!")
                 if (navController.canNavigateBack()) {
+                    // Preserve pendingPostAuthAction so the caller screen auto-resumes it.
                     navController.safePopBackStack()
                 } else {
                     container.mainShellCoordinator.resetToHome()
-                    navController.navigate(MainShellDestination) {
+                    navController.safeNavigate(MainShellDestination) {
                         popUpTo(0) { inclusive = true }
                     }
                 }
@@ -80,18 +89,22 @@ internal fun NavGraphBuilder.authNavGraph(
         SignUpRoute(
             viewModel = signUpViewModel,
             canNavigateBack = canNavigateBack,
-            onNavigateBack = { navController.safePopBackStack() },
-            onNavigateToSignIn = {
-                navController.navigate(SignInDestination) {
-                    popUpTo(SignUpDestination) { inclusive = true }
+            onNavigateBack = {
+                container.mainShellCoordinator.clearPendingPostAuthAction()
+                navController.safePopBackStack()
+            },
+            onNavigateToSignIn = { prefillEmail ->
+                navController.safeNavigate(SignInDestination(initialEmail = prefillEmail)) {
+                    popUpTo<SignUpDestination> { inclusive = true }
                 }
             },
             onContinueAsGuest = {
+                container.mainShellCoordinator.clearPendingPostAuthAction()
                 coroutineScope.launch {
                     container.preferencesRepository.setOnboardingCompleted(true)
                 }
                 container.mainShellCoordinator.resetToHome()
-                navController.navigate(MainShellDestination) {
+                navController.safeNavigate(MainShellDestination) {
                     popUpTo(0) { inclusive = true }
                 }
             },
@@ -101,10 +114,11 @@ internal fun NavGraphBuilder.authNavGraph(
                 }
                 showMessage("Akun berhasil dibuat!")
                 if (navController.canNavigateBack()) {
+                    // Preserve pendingPostAuthAction so the caller screen auto-resumes it.
                     navController.safePopBackStack()
                 } else {
                     container.mainShellCoordinator.resetToHome()
-                    navController.navigate(MainShellDestination) {
+                    navController.safeNavigate(MainShellDestination) {
                         popUpTo(0) { inclusive = true }
                     }
                 }
@@ -120,7 +134,7 @@ internal fun NavGraphBuilder.authNavGraph(
             viewModel = forgotPasswordViewModel,
             onNavigateBack = { navController.safePopBackStack() },
             onLinkSent = { email ->
-                navController.navigate(OtpVerificationDestination(email = email))
+                navController.safeNavigate(OtpVerificationDestination(email = email))
             }
         )
     }
@@ -134,7 +148,10 @@ internal fun NavGraphBuilder.authNavGraph(
             viewModel = otpViewModel,
             onNavigateBack = { navController.safePopBackStack() },
             onVerified = {
-                navController.navigate(ResetPasswordDestination(email = destination.email))
+                // Pop OTP inclusively so pressing Back on ResetPassword never returns to a spent OTP.
+                navController.safeNavigate(ResetPasswordDestination(email = destination.email)) {
+                    popUpTo<OtpVerificationDestination> { inclusive = true }
+                }
             }
         )
     }
@@ -148,18 +165,27 @@ internal fun NavGraphBuilder.authNavGraph(
             viewModel = resetViewModel,
             onNavigateBack = { navController.safePopBackStack() },
             onResetSuccess = {
-                navController.navigate(PasswordUpdatedDestination) {
-                    popUpTo(ForgotPasswordDestination) { inclusive = true }
+                navController.safeNavigate(PasswordUpdatedDestination(email = destination.email)) {
+                    popUpTo<ForgotPasswordDestination> { inclusive = true }
                 }
             }
         )
     }
 
-    composable<PasswordUpdatedDestination> {
+    composable<PasswordUpdatedDestination> { backStackEntry ->
+        val destination: PasswordUpdatedDestination = backStackEntry.toRoute()
         PasswordResetSuccessScreen(
             onNavigateToSignIn = {
-                navController.navigate(SignInDestination) {
-                    popUpTo(0) { inclusive = true }
+                val hasExistingSignIn = runCatching {
+                    navController.getBackStackEntry<SignInDestination>()
+                }.isSuccess
+                navController.safeNavigate(SignInDestination(initialEmail = destination.email)) {
+                    if (hasExistingSignIn) {
+                        // Preserve caller backstack (e.g. PlaceDetail) beneath SignIn.
+                        popUpTo<SignInDestination> { inclusive = true }
+                    } else {
+                        popUpTo(0) { inclusive = true }
+                    }
                 }
             }
         )

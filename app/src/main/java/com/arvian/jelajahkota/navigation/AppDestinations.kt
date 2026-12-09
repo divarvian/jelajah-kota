@@ -1,5 +1,7 @@
 package com.arvian.jelajahkota.navigation
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import kotlinx.serialization.Serializable
@@ -17,7 +19,7 @@ data object OnboardingDestination
 // Auth Flow Destinations
 // ----------------------------------------------------
 @Serializable
-data object SignInDestination
+data class SignInDestination(val initialEmail: String = "")
 
 @Serializable
 data object SignUpDestination
@@ -32,7 +34,7 @@ data class OtpVerificationDestination(val email: String)
 data class ResetPasswordDestination(val email: String)
 
 @Serializable
-data object PasswordUpdatedDestination
+data class PasswordUpdatedDestination(val email: String = "")
 
 // ----------------------------------------------------
 // Top-Level Main Shell (Hosts 5 Bottom-Nav Tabs)
@@ -47,13 +49,21 @@ data object MainShellDestination
 data class PlaceDetailDestination(val placeId: String)
 
 @Serializable
-data class DatePickerDestination(val placeId: String)
+data class DatePickerDestination(
+    val placeId: String,
+    val initialStartEpochDay: Long? = null,
+    val initialEndEpochDay: Long? = null,
+    val initialVisitorCount: Int = 1,
+    val initialNotes: String = ""
+)
 
 @Serializable
 data class PlanConfirmationDestination(
     val placeId: String,
     val startEpochDay: Long,
-    val endEpochDay: Long
+    val endEpochDay: Long,
+    val initialVisitorCount: Int = 1,
+    val initialNotes: String = ""
 )
 
 // ----------------------------------------------------
@@ -84,3 +94,12 @@ data object AvatarUploadDestination
 // Helper Extensions for Route Classification
 // ----------------------------------------------------
 fun NavDestination?.isMainShell(): Boolean = this?.hasRoute<MainShellDestination>() == true
+
+fun NavDestination?.snackbarBottomPadding(): Dp = when {
+    this == null -> 16.dp
+    hasRoute<MainShellDestination>() -> 76.dp
+    hasRoute<PlaceDetailDestination>() -> 88.dp
+    hasRoute<ReviewsDestination>() -> 88.dp
+    hasRoute<PlaceGalleryDestination>() -> 88.dp
+    else -> 16.dp
+}

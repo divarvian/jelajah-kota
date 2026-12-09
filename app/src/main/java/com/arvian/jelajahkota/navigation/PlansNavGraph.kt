@@ -11,6 +11,9 @@ import com.arvian.jelajahkota.feature.plans.DatePickerRoute
 import com.arvian.jelajahkota.feature.plans.PlanConfirmationRoute
 import com.arvian.jelajahkota.feature.plans.PlansViewModel
 
+private const val KEY_DRAFT_VISITORS = "plan_draft_visitors"
+private const val KEY_DRAFT_NOTES = "plan_draft_notes"
+
 internal fun NavGraphBuilder.plansNavGraph(
     navController: NavController,
     container: AppContainer,
@@ -23,6 +26,10 @@ internal fun NavGraphBuilder.plansNavGraph(
                 plansRepository = container.plansRepository,
                 placesRepository = container.placesRepository,
                 placeId = destination.placeId,
+                initialStartEpochDay = destination.initialStartEpochDay,
+                initialEndEpochDay = destination.initialEndEpochDay,
+                initialVisitorCount = destination.initialVisitorCount,
+                initialNotes = destination.initialNotes,
                 authRepository = container.authRepository
             )
         )
@@ -30,11 +37,17 @@ internal fun NavGraphBuilder.plansNavGraph(
             viewModel = plansViewModel,
             onNavigateBack = { navController.safePopBackStack() },
             onNavigateToConfirmation = { startEpochDay, endEpochDay ->
-                navController.navigate(
+                val savedVisitors = backStackEntry.savedStateHandle.get<Int>(KEY_DRAFT_VISITORS)
+                    ?: destination.initialVisitorCount
+                val savedNotes = backStackEntry.savedStateHandle.get<String>(KEY_DRAFT_NOTES)
+                    ?: destination.initialNotes
+                navController.safeNavigate(
                     PlanConfirmationDestination(
                         placeId = destination.placeId,
                         startEpochDay = startEpochDay,
-                        endEpochDay = endEpochDay
+                        endEpochDay = endEpochDay,
+                        initialVisitorCount = savedVisitors,
+                        initialNotes = savedNotes
                     )
                 )
             }
@@ -50,12 +63,19 @@ internal fun NavGraphBuilder.plansNavGraph(
                 placeId = destination.placeId,
                 initialStartEpochDay = destination.startEpochDay,
                 initialEndEpochDay = destination.endEpochDay,
+                initialVisitorCount = destination.initialVisitorCount,
+                initialNotes = destination.initialNotes,
                 authRepository = container.authRepository
             )
         )
         PlanConfirmationRoute(
             viewModel = plansViewModel,
-            onNavigateBack = { navController.safePopBackStack() },
+            onNavigateBack = { visitorCount, notes ->
+                // Persist visitor count & notes back to DatePicker so user never loses typed text.
+                navController.previousBackStackEntry?.savedStateHandle?.set(KEY_DRAFT_VISITORS, visitorCount)
+                navController.previousBackStackEntry?.savedStateHandle?.set(KEY_DRAFT_NOTES, notes)
+                navController.safePopBackStack()
+            },
             onPlanConfirmed = {
                 showMessage("Rencana kunjungan berhasil dijadwalkan!")
                 navController.navigateToMainTab(

@@ -15,10 +15,12 @@ import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.storage.storage
 import io.ktor.http.ContentType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
@@ -35,6 +37,7 @@ class SupabaseGalleryRepositoryImpl(
 
     private val photosByPlace = MutableStateFlow<Map<String, List<VisitorPhoto>>>(emptyMap())
     private val hasMoreByPlace = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val loadedPlaces = MutableStateFlow<Set<String>>(emptySet())
 
     override fun getPhotosForPlace(placeId: String): Flow<List<VisitorPhoto>> =
         photosByPlace.map { it[placeId].orEmpty() }
@@ -42,9 +45,12 @@ class SupabaseGalleryRepositoryImpl(
     override fun hasMorePhotosForPlace(placeId: String): Flow<Boolean> =
         hasMoreByPlace.map { it[placeId] == true }
 
-    override suspend fun refreshPhotosForPlace(placeId: String) {
-        if (placeId.isBlank()) return
-        try {
+    override fun hasLoadedPhotosForPlace(placeId: String): Flow<Boolean> =
+        loadedPlaces.map { placeId in it }
+
+    override suspend fun refreshPhotosForPlace(placeId: String): Result<Unit> {
+        if (placeId.isBlank()) return Result.success(Unit)
+        return try {
             val rows = client.from("visitor_photos")
                 .select(columns = PHOTO_SELECT_COLUMNS) {
                     filter { eq("place_id", placeId) }
@@ -56,18 +62,25 @@ class SupabaseGalleryRepositoryImpl(
             val items = rows.take(PAGE_SIZE).map { it.toDomain() }
             photosByPlace.update { current -> current + (placeId to items) }
             hasMoreByPlace.update { current -> current + (placeId to hasMore) }
+            loadedPlaces.update { it + placeId }
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            // Keep existing cache on transient network issue
+        } catch (e: Throwable) {
+            loadedPlaces.update { it + placeId }
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat galeri foto pengunjung.")
+                )
+            )
         }
     }
 
-    override suspend fun loadMorePhotosForPlace(placeId: String) {
-        if (placeId.isBlank()) return
+    override suspend fun loadMorePhotosForPlace(placeId: String): Result<Unit> {
+        if (placeId.isBlank()) return Result.success(Unit)
         val existing = photosByPlace.value[placeId].orEmpty()
-        if (hasMoreByPlace.value[placeId] == false) return
-        try {
+        if (hasMoreByPlace.value[placeId] == false) return Result.success(Unit)
+        return try {
             val from = existing.size.toLong()
             val to = from + PAGE_SIZE.toLong()
             val rows = client.from("visitor_photos")
@@ -81,10 +94,23 @@ class SupabaseGalleryRepositoryImpl(
             val merged = (existing + rows.take(PAGE_SIZE).map { it.toDomain() }).distinctBy { it.id }
             photosByPlace.update { current -> current + (placeId to merged) }
             hasMoreByPlace.update { current -> current + (placeId to hasMore) }
+            loadedPlaces.update { it + placeId }
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            // Preserve loaded pages
+        } catch (e: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat foto lainnya.")
+                )
+            )
+        }
+    }
+
+    override suspend fun purgeCachedUserPhotos(userId: String) {
+        if (userId.isBlank()) return
+        photosByPlace.update { current ->
+            current.mapValues { (_, list) -> list.filterNot { it.userId == userId } }
         }
     }
 
@@ -161,16 +187,21 @@ class SupabaseGalleryRepositoryImpl(
                 val updatedList = listOf(saved) + current[placeId].orEmpty().filterNot { it.id == saved.id }
                 current + (placeId to updatedList)
             }
+            loadedPlaces.update { it + placeId }
             Result.success(saved)
         } catch (e: CancellationException) {
             if (uploaded) {
-                runCatching { bucket.delete(storagePath) }
+                withContext(NonCancellable) {
+                    runCatching { bucket.delete(storagePath) }
+                }
             }
             throw e
         } catch (e: Throwable) {
             if (uploaded) {
                 // Compensating rollback so failed DB inserts never leave orphan Storage files
-                runCatching { bucket.delete(storagePath) }
+                withContext(NonCancellable) {
+                    runCatching { bucket.delete(storagePath) }
+                }
             }
             Result.failure(
                 IllegalStateException(

@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.Flow
 interface PlansRepository {
     fun getPlans(): Flow<List<VisitPlan>>
     fun getPlanById(planId: String): Flow<VisitPlan?>
-    suspend fun refresh() = Unit
+    suspend fun refresh(): Result<Unit> = Result.success(Unit)
     suspend fun savePlan(plan: VisitPlan): Result<VisitPlan>
     suspend fun updatePlan(
         planId: String,

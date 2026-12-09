@@ -27,6 +27,7 @@ fun JelajahKotaPasswordTextField(
     placeholder: String = "Masukkan kata sandi",
     isError: Boolean = false,
     errorMessage: String? = null,
+    supportingText: String? = null,
     enabled: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     keyboardActions: KeyboardActions = KeyboardActions.Default
@@ -46,7 +47,10 @@ fun JelajahKotaPasswordTextField(
             )
         },
         trailingIcon = {
-            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+            IconButton(
+                onClick = { passwordVisible = !passwordVisible },
+                enabled = enabled
+            ) {
                 Icon(
                     imageVector = if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                     contentDescription = if (passwordVisible) "Sembunyikan kata sandi" else "Tampilkan kata sandi"
@@ -55,6 +59,7 @@ fun JelajahKotaPasswordTextField(
         },
         isError = isError,
         errorMessage = errorMessage,
+        supportingText = supportingText,
         enabled = enabled,
         singleLine = true,
         visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),

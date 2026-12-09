@@ -15,6 +15,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
@@ -42,6 +47,7 @@ fun JelajahKotaTextField(
     keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val showError = isError && !errorMessage.isNullOrBlank()
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (!label.isNullOrBlank()) {
@@ -58,7 +64,16 @@ fun JelajahKotaTextField(
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                    if (!label.isNullOrBlank()) {
+                        contentDescription = label
+                    }
+                    if (showError) {
+                        error(errorMessage)
+                    }
+                },
             enabled = enabled,
             readOnly = readOnly,
             singleLine = singleLine,
@@ -109,7 +124,6 @@ fun JelajahKotaTextField(
             keyboardActions = keyboardActions
         )
 
-        val showError = isError && !errorMessage.isNullOrBlank()
         if (showError || !supportingText.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
             Row(
@@ -123,7 +137,9 @@ fun JelajahKotaTextField(
                         fontWeight = FontWeight.Normal,
                         fontSize = 12.sp,
                         color = colorScheme.error,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 } else {
                     Spacer(modifier = Modifier.weight(1f))
