@@ -50,7 +50,7 @@ class ForgotPasswordViewModel(
                 },
                 onFailure = { error ->
                     _uiState.update {
-                        it.copy(isLoading = false, errorMessage = error.message ?: "Gagal mengirim tautan.")
+                        it.copy(isLoading = false, errorMessage = error.message ?: "Gagal mengirim kode verifikasi.")
                     }
                 }
             )

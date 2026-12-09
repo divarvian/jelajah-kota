@@ -118,7 +118,7 @@ class SupabaseAuthRepositoryImpl(
         } catch (e: Throwable) {
             Result.failure(
                 IllegalStateException(
-                    SupabaseErrorMapper.toUserMessage(e, "Gagal masuk. Periksa kembali email dan kata sandi Anda.")
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal masuk. Periksa kembali email dan kata sandimu.")
                 )
             )
         }
@@ -283,14 +283,14 @@ class SupabaseAuthRepositoryImpl(
         val session = client.auth.currentSessionOrNull()
         val deletedUserId = currentUserIdOrNull()
         if (session == null || deletedUserId == null) {
-            return Result.failure(IllegalStateException("Sesi login Anda telah berakhir. Silakan masuk kembali."))
+            return Result.failure(IllegalStateException("Sesi login kamu telah berakhir. Silakan masuk kembali."))
         }
 
         return try {
             val response = client.functions.invoke(function = "delete-account")
             if (!response.status.isSuccess()) {
                 return Result.failure(
-                    IllegalStateException("Gagal menghapus akun di server (kode ${response.status.value}).")
+                    IllegalStateException("Gagal menghapus akun. Coba lagi beberapa saat lagi.")
                 )
             }
             runCatching { client.auth.signOut() }

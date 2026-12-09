@@ -133,17 +133,15 @@ fun JelajahKotaOtpInput(
                             .clearAndSetSemantics {},
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = if (isFilled) char else "•",
-                            fontFamily = JosefinSans,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = if (isFilled) 22.sp else 18.sp,
-                            color = when {
-                                isFilled -> colorScheme.onSurface
-                                isActiveBox -> colorScheme.primary.copy(alpha = 0.55f)
-                                else -> colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                            }
-                        )
+                        if (isFilled) {
+                            Text(
+                                text = char,
+                                fontFamily = JosefinSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 22.sp,
+                                color = colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }

@@ -58,22 +58,22 @@ fun LegalInfoDialog(
             ) {
                 if (section == LegalDocumentTab.TERMS || section == LegalDocumentTab.BOTH) {
                     LegalSectionBlock(
-                        heading = "1. Penggunaan Akun & Etika Konten",
-                        body = "JelajahKota membantu Anda menemukan destinasi wisata, merencanakan kunjungan, serta berbagi ulasan dan foto secara bertanggung jawab. Ulasan dan foto pengunjung harus relevan, sopan, dan tidak melanggar hak cipta atau privasi pihak lain."
+                        heading = "1. Penggunaan Akun dan Etika Konten",
+                        body = "JelajahKota membantumu menemukan destinasi wisata, merencanakan kunjungan, serta berbagi ulasan dan foto secara bertanggung jawab. Ulasan dan foto pengunjung harus relevan, sopan, dan tidak melanggar hak cipta atau privasi orang lain."
                     )
                     LegalSectionBlock(
-                        heading = "2. Kepemilikan & Moderasi",
-                        body = "Anda hanya dapat mengubah atau menghapus ulasan, favorit, rencana kunjungan, serta foto yang Anda unggah sendiri. Konten yang dilaporkan karena spam, pelecehan, atau informasi menyesatkan dapat ditinjau oleh tim moderasi."
+                        heading = "2. Kepemilikan dan Moderasi",
+                        body = "Kamu hanya dapat mengubah atau menghapus ulasan, favorit, rencana kunjungan, serta foto yang kamu unggah sendiri. Konten yang dilaporkan karena spam, pelecehan, atau informasi menyesatkan dapat ditinjau oleh tim moderasi."
                     )
                 }
                 if (section == LegalDocumentTab.PRIVACY || section == LegalDocumentTab.BOTH) {
                     LegalSectionBlock(
-                        heading = if (section == LegalDocumentTab.BOTH) "3. Privasi Data & Keamanan" else "1. Privasi Data Pribadi",
-                        body = "Data pribadi sensitif (email, nomor HP, tanggal lahir, jenis kelamin) disimpan privat dengan perlindungan Row Level Security (RLS) dan hanya dapat diakses oleh akun Anda sendiri. Hanya nama tampilan dan foto profil yang muncul pada ulasan atau foto publik Anda."
+                        heading = if (section == LegalDocumentTab.BOTH) "3. Privasi Data dan Keamanan" else "1. Privasi Data Pribadi",
+                        body = "Data pribadimu (email, nomor telepon, tanggal lahir, dan jenis kelamin) disimpan secara privat dan hanya bisa diakses oleh akunmu sendiri. Hanya nama tampilan dan foto profil yang muncul pada ulasan atau foto publikmu."
                     )
                     LegalSectionBlock(
-                        heading = if (section == LegalDocumentTab.BOTH) "4. Lokasi, Notifikasi & Penghapusan Akun" else "2. Izin & Kontrol Penghapusan Akun",
-                        body = "Akses lokasi (opsional) hanya digunakan saat Anda mengaktifkannya untuk menghitung jarak destinasi terdekat. Anda dapat menonaktifkan izin lokasi/pengingat atau menghapus akun beserta seluruh data & foto secara permanen kapan saja melalui menu Pengaturan."
+                        heading = if (section == LegalDocumentTab.BOTH) "4. Lokasi, Notifikasi, dan Penghapusan Akun" else "2. Izin dan Penghapusan Akun",
+                        body = "Akses lokasi bersifat opsional dan hanya digunakan saat kamu mengaktifkannya untuk menampilkan jarak destinasi terdekat. Kamu dapat mematikan izin lokasi, pengingat, atau menghapus akun beserta seluruh datamu secara permanen kapan saja di menu Pengaturan."
                     )
                 }
             }

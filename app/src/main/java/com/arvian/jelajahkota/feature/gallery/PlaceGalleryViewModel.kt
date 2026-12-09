@@ -40,7 +40,7 @@ class PlaceGalleryViewModel(
                     it.copy(
                         isLoading = false,
                         errorMessage = error.message
-                            ?: "Gagal memuat galeri foto. Periksa koneksi internet Anda."
+                            ?: "Gagal memuat galeri foto. Periksa koneksi internetmu."
                     )
                 }
             }
@@ -85,7 +85,7 @@ class PlaceGalleryViewModel(
                     _uiState.update {
                         it.copy(
                             errorMessage = error.message
-                                ?: "Gagal menyegarkan galeri foto. Periksa koneksi internet Anda."
+                                ?: "Gagal menyegarkan galeri foto. Periksa koneksi internetmu."
                         )
                     }
                 }

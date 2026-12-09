@@ -190,7 +190,7 @@ fun MyReviewsScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Bagikan pengalaman wisata Anda di destinasi Kota Malang agar membantu penjelajah lainnya!",
+                        text = "Bagikan pengalaman wisatamu untuk membantu penjelajah lainnya.",
                         fontFamily = Lato,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,

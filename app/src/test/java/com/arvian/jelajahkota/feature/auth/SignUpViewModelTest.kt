@@ -91,7 +91,7 @@ class SignUpViewModelTest {
 
         viewModel.signUp()
 
-        assertEquals("Anda harus menyetujui Syarat Layanan dan Kebijakan Privasi.", viewModel.uiState.value.errorMessage)
+        assertEquals("Setujui Syarat Layanan dan Kebijakan Privasi terlebih dahulu.", viewModel.uiState.value.errorMessage)
     }
 
     @Test

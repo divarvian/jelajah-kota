@@ -196,7 +196,7 @@ class ReviewsRepositoryImpl(
         }
         if (duplicate) {
             return Result.failure(
-                IllegalStateException("Anda sudah pernah mengulas destinasi ini. Gunakan tombol Edit untuk memperbaruinya.")
+                IllegalStateException("Kamu sudah pernah mengulas destinasi ini. Gunakan tombol Edit untuk memperbaruinya.")
             )
         }
         val saved = review.copy(
@@ -264,7 +264,7 @@ class ReviewsRepositoryImpl(
             return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu untuk menilai ulasan."))
         }
         if (activeUserId != null && target.userId == activeUserId) {
-            return Result.failure(IllegalArgumentException("Anda tidak dapat menandai ulasan sendiri sebagai membantu."))
+            return Result.failure(IllegalArgumentException("Kamu tidak dapat menandai ulasan sendiri sebagai membantu."))
         }
         val scopeKey = activeScopeKey()
         val wasHelpful = reviewId in helpfulVotesByUser.value[scopeKey].orEmpty()
@@ -299,11 +299,11 @@ class ReviewsRepositoryImpl(
             return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu untuk melaporkan ulasan."))
         }
         if (activeUserId != null && target.userId == activeUserId) {
-            return Result.failure(IllegalArgumentException("Anda tidak dapat melaporkan ulasan milik sendiri."))
+            return Result.failure(IllegalArgumentException("Kamu tidak dapat melaporkan ulasan milik sendiri."))
         }
         val scopeKey = activeScopeKey()
         if (reviewId in reportedByUser.value[scopeKey].orEmpty()) {
-            return Result.failure(IllegalStateException("Anda sudah pernah melaporkan ulasan ini."))
+            return Result.failure(IllegalStateException("Kamu sudah pernah melaporkan ulasan ini."))
         }
         reportedByUser.update { byUser ->
             byUser + (scopeKey to (byUser[scopeKey].orEmpty() + reviewId))

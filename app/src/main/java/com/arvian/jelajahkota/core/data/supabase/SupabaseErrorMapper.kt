@@ -18,13 +18,13 @@ object SupabaseErrorMapper {
             raw.contains("invalid login credentials") || raw.contains("invalid_credentials") ->
                 "Email atau kata sandi salah. Silakan periksa kembali."
             raw.contains("email not confirmed") ->
-                "Email Anda belum dikonfirmasi. Silakan cek kotak masuk email Anda."
+                "Email kamu belum dikonfirmasi. Silakan cek kotak masuk emailmu."
             raw.contains("user already registered") || raw.contains("already been registered") ->
-                "Alamat email ini sudah terdaftar. Silakan masuk dengan akun Anda."
+                "Alamat email ini sudah terdaftar. Silakan masuk dengan akunmu."
             raw.contains("23505") || raw.contains("duplicate key") || raw.contains("unique constraint") ->
                 duplicateMessage ?: "Data yang sama sudah tercatat sebelumnya."
             raw.contains("23514") || raw.contains("check constraint") ->
-                "Format atau rentang data tidak valid. Periksa kembali isian Anda."
+                "Format atau rentang data tidak valid. Periksa kembali isianmu."
             raw.contains("23503") || raw.contains("foreign key") ->
                 "Data tujuan tidak ditemukan atau sudah tidak tersedia."
             raw.contains("rate limit") || raw.contains("too many requests") || raw.contains("429") ->
@@ -37,9 +37,9 @@ object SupabaseErrorMapper {
                 raw.contains("refresh_token") ||
                 raw.contains("401") ||
                 (raw.contains("expired") && !raw.contains("otp")) ->
-                "Sesi login Anda telah berakhir. Silakan masuk kembali."
+                "Sesi login kamu telah berakhir. Silakan masuk kembali."
             raw.contains("row-level security") || raw.contains("permission denied") || raw.contains("42501") ->
-                "Anda tidak memiliki izin untuk melakukan tindakan ini. Pastikan sudah masuk akun."
+                "Kamu tidak memiliki izin untuk melakukan tindakan ini. Pastikan sudah masuk akun."
             raw.contains("unable to resolve host") ||
                 raw.contains("timeout") ||
                 raw.contains("connect") ||

@@ -132,7 +132,7 @@ class ReviewsViewModel(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = error.message ?: "Gagal memuat ulasan. Periksa koneksi internet Anda."
+                        errorMessage = error.message ?: "Gagal memuat ulasan. Periksa koneksi internetmu."
                     )
                 }
             }
@@ -173,7 +173,7 @@ class ReviewsViewModel(
                     _uiState.update {
                         it.copy(
                             errorMessage = error.message
-                                ?: "Gagal menyegarkan ulasan. Periksa koneksi internet Anda."
+                                ?: "Gagal menyegarkan ulasan. Periksa koneksi internetmu."
                         )
                     }
                 }
@@ -221,7 +221,7 @@ class ReviewsViewModel(
         }
         val existingOwn = state.userOwnReview
         if (existingOwn != null) {
-            val msg = "Anda sudah pernah mengulas destinasi ini. Gunakan tombol Edit untuk memperbaruinya."
+            val msg = "Kamu sudah pernah mengulas destinasi ini. Gunakan tombol Edit untuk memperbaruinya."
             _uiState.update { it.copy(dialogErrorMessage = msg, errorMessage = msg) }
             return
         }
@@ -251,7 +251,7 @@ class ReviewsViewModel(
                             isSubmitting = false,
                             submitSuccess = true,
                             dialogErrorMessage = null,
-                            actionMessage = "Terima kasih! Ulasan Anda telah dipublikasikan."
+                            actionMessage = "Terima kasih, ulasanmu berhasil dipublikasikan."
                         )
                     }
                 },
@@ -365,7 +365,7 @@ class ReviewsViewModel(
                             isSubmitting = false,
                             reportSuccess = true,
                             dialogErrorMessage = null,
-                            actionMessage = "Terima kasih. Laporan ulasan Anda telah dikirim untuk ditinjau."
+                            actionMessage = "Terima kasih, laporan ulasan telah dikirim untuk ditinjau."
                         )
                     }
                 },

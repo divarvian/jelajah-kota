@@ -38,15 +38,15 @@ fun PasswordStrengthChecklist(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         PasswordRuleRow(
-            text = "Minimal 8 karakter.",
+            text = "Minimal 8 karakter",
             isSatisfied = validation.hasMinLength
         )
         PasswordRuleRow(
-            text = "Mengandung huruf besar dan huruf kecil.",
+            text = "Huruf besar dan huruf kecil",
             isSatisfied = validation.hasUpperAndLowerCase
         )
         PasswordRuleRow(
-            text = "Mengandung angka atau simbol khusus (!@#\$%).",
+            text = "Angka atau simbol (!@#\$%)",
             isSatisfied = validation.hasNumberOrSymbol
         )
     }

@@ -102,7 +102,7 @@ class PlanReminderWorker(
                     "Pengingat Rencana Kunjungan",
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
-                    description = "Notifikasi lokal H-1 dan Hari-H untuk jadwal wisata yang Anda simpan."
+                    description = "Pengingat H-1 dan Hari-H untuk jadwal kunjungan yang kamu simpan."
                 }
                 manager.createNotificationChannel(channel)
             }

@@ -148,7 +148,7 @@ fun OtpVerificationScreen(
 
             Text(
                 text = if (uiState.canResend) {
-                    "Anda dapat mengirim ulang kode sekarang"
+                    "Kamu bisa kirim ulang kode sekarang"
                 } else {
                     "Kirim ulang dalam ${uiState.timerFormatted}"
                 },

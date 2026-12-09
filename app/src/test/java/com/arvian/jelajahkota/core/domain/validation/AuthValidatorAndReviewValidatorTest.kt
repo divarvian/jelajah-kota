@@ -54,7 +54,7 @@ class AuthValidatorAndReviewValidatorTest {
         assertNotNull(ReviewValidator.validate(5, "Oke"))
         assertNull(ReviewValidator.validate(5, "Sangat nyaman untuk dikunjungi!"))
 
-        assertEquals("Pilih bintang (1–5)", ReviewValidator.ratingLabel(0))
+        assertEquals("Ketuk bintang untuk memberi penilaian", ReviewValidator.ratingLabel(0))
         assertEquals("Sangat Buruk", ReviewValidator.ratingLabel(1))
         assertEquals("Kurang Memuaskan", ReviewValidator.ratingLabel(2))
         assertEquals("Cukup Baik", ReviewValidator.ratingLabel(3))

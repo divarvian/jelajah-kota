@@ -116,7 +116,7 @@ class SignUpViewModel(
         }
         if (!state.agreeToTerms) {
             _uiState.update {
-                it.copy(errorMessage = "Anda harus menyetujui Syarat Layanan dan Kebijakan Privasi.")
+                it.copy(errorMessage = "Setujui Syarat Layanan dan Kebijakan Privasi terlebih dahulu.")
             }
             return
         }

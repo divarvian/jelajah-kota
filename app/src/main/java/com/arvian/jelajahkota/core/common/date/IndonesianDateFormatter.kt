@@ -59,10 +59,10 @@ object IndonesianDateFormatter {
     fun dateRange(start: LocalDate, end: LocalDate): String = when {
         start == end -> dayMonthYear(start)
         start.month == end.month && start.year == end.year ->
-            "${start.dayOfMonth}–${end.dayOfMonth} ${monthShort(start.month)} ${start.year}"
+            "${start.dayOfMonth} - ${end.dayOfMonth} ${monthShort(start.month)} ${start.year}"
         start.year == end.year ->
-            "${dayMonth(start)} – ${dayMonthYear(end)}"
+            "${dayMonth(start)} - ${dayMonthYear(end)}"
         else ->
-            "${dayMonthYear(start)} – ${dayMonthYear(end)}"
+            "${dayMonthYear(start)} - ${dayMonthYear(end)}"
     }
 }

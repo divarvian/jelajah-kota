@@ -108,7 +108,7 @@ fun ForgotPasswordScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Masukkan alamat email yang tertaut dengan akun Anda. Kami akan mengirimkan 6 digit kode verifikasi untuk mengatur ulang kata sandi.",
+                text = "Masukkan email yang terdaftar di akunmu. Kami akan mengirimkan 6 digit kode verifikasi untuk mengatur ulang kata sandi.",
                 fontFamily = Lato,
                 fontWeight = FontWeight.Normal,
                 fontSize = 14.sp,

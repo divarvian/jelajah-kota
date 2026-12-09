@@ -251,7 +251,7 @@ class SupabaseGalleryRepositoryImpl(
         val userId = authRepository.currentUserIdOrNull()
             ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
         if (photo.userId != userId) {
-            return Result.failure(IllegalAccessException("Anda hanya dapat menghapus foto milik sendiri."))
+            return Result.failure(IllegalAccessException("Kamu hanya dapat menghapus foto milik sendiri."))
         }
         return try {
             client.from("visitor_photos").delete {

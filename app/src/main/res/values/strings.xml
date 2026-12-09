@@ -13,12 +13,13 @@
     <!-- Onboarding -->
     <string name="onboarding_skip">Lewati</string>
     <string name="onboarding_skip_cd">Lewati onboarding</string>
+    <string name="onboarding_next">Selanjutnya</string>
     <string name="onboarding_sign_in">Masuk</string>
     <string name="onboarding_sign_up">Daftar Akun</string>
 
     <!-- Auth & Guest Prompt -->
-    <string name="auth_welcome_title">Selamat Datang!</string>
-    <string name="auth_welcome_subtitle">Masuk untuk menyimpan favorit, jadwal, dan ulasan Anda</string>
+    <string name="auth_welcome_title">Selamat Datang</string>
+    <string name="auth_welcome_subtitle">Masuk untuk menyimpan favorit, jadwal, dan ulasanmu</string>
     <string name="auth_email_label">Email</string>
     <string name="auth_email_placeholder">nama@email.com</string>
     <string name="auth_password_label">Kata Sandi</string>

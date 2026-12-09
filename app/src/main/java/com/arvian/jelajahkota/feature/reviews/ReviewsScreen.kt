@@ -575,7 +575,7 @@ fun ReviewsScreen(
                         .padding(horizontal = 20.dp, vertical = 12.dp)
                 ) {
                     JelajahKotaPrimaryButton(
-                        text = if (existingOwn != null) "Edit Ulasan Anda" else "Tulis Ulasan",
+                        text = if (existingOwn != null) "Edit Ulasanmu" else "Tulis Ulasan",
                         onClick = {
                             if (!uiState.isLoggedIn) {
                                 pendingAuthToSave = PendingPostAuthAction.OpenWriteReview(uiState.placeId)
@@ -759,12 +759,32 @@ internal fun ReviewEditorDialog(
                             onClearError()
                         }
                     },
-                    label = "Pengalaman Anda",
+                    label = "Pengalamanmu",
                     placeholder = "Ceritakan kesan, fasilitas, atau tips berkunjung...",
                     singleLine = false,
-                    enabled = !isSubmitting,
-                    supportingText = "Minimal ${Review.MIN_CONTENT_LENGTH} karakter • $trimmedLen/${Review.MAX_CONTENT_LENGTH}"
+                    enabled = !isSubmitting
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Minimal ${Review.MIN_CONTENT_LENGTH} karakter",
+                        fontFamily = Lato,
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "$trimmedLen/${Review.MAX_CONTENT_LENGTH}",
+                        fontFamily = Lato,
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
 
                 val displayError = localError ?: errorMessage
                 if (!displayError.isNullOrBlank()) {
@@ -831,7 +851,7 @@ internal fun ReviewEditorDialog(
             },
             text = {
                 Text(
-                    text = "Perubahan yang belum disimpan akan hilang jika Anda menutup jendela ini.",
+                    text = "Perubahan yang belum disimpan akan hilang jika kamu keluar.",
                     fontFamily = Lato,
                     fontSize = 14.sp
                 )
@@ -1033,7 +1053,7 @@ internal fun DeleteReviewConfirmDialog(
         },
         text = {
             Text(
-                text = "Yakin ingin menghapus ulasan Anda? Tindakan ini tidak dapat dibatalkan.",
+                text = "Yakin ingin menghapus ulasan ini? Ulasan yang dihapus tidak dapat dikembalikan.",
                 fontFamily = Lato,
                 fontSize = 14.sp
             )
@@ -1222,7 +1242,7 @@ internal fun ReviewItemCard(
                                 color = colorScheme.primaryContainer
                             ) {
                                 Text(
-                                    text = "Anda",
+                                    text = "Kamu",
                                     fontFamily = Lato,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp,
@@ -1233,7 +1253,7 @@ internal fun ReviewItemCard(
                         }
                     }
                     Text(
-                        text = if (review.isEdited) "${review.date} • Diedit" else review.date,
+                        text = if (review.isEdited) "${review.date} (diedit)" else review.date,
                         fontFamily = Lato,
                         fontWeight = FontWeight.Normal,
                         fontSize = 12.sp,
@@ -1287,7 +1307,7 @@ internal fun ReviewItemCard(
                 contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = if (isExpanded) "Sembunyikan" else "Selengkapnya",
+                    text = if (isExpanded) "Lebih sedikit" else "Selengkapnya",
                     fontFamily = Lato,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,

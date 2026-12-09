@@ -301,14 +301,8 @@ fun PlaceGalleryScreen(
         }
     }
 
-    val topBarSubtitle = remember(uiState.placeName, uiState.photos.size) {
-        when {
-            uiState.placeName.isNotBlank() && uiState.photos.isNotEmpty() ->
-                "${uiState.placeName} • ${uiState.photos.size} foto"
-            uiState.placeName.isNotBlank() -> uiState.placeName
-            uiState.photos.isNotEmpty() -> "${uiState.photos.size} foto pengunjung"
-            else -> null
-        }
+    val topBarSubtitle = remember(uiState.placeName) {
+        uiState.placeName.takeIf { it.isNotBlank() }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -402,7 +396,7 @@ fun PlaceGalleryScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Jadilah yang pertama membagikan momen terbaikmu di destinasi ini! Foto besar otomatis dioptimalkan sebelum diunggah.",
+                            text = "Bagikan momen terbaikmu saat berkunjung ke destinasi ini.",
                             fontFamily = Lato,
                             fontSize = 13.sp,
                             lineHeight = 19.sp,
@@ -418,6 +412,16 @@ fun PlaceGalleryScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        item(span = { GridItemSpan(2) }, key = "gallery_count_header") {
+                            Text(
+                                text = "${uiState.photos.size} foto pengunjung",
+                                fontFamily = Lato,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
                         items(uiState.photos, key = { it.id }) { photo ->
                             val isOwner = uiState.currentUser != null && photo.userId == uiState.currentUser.id
                             VisitorPhotoCard(
@@ -496,7 +500,7 @@ fun PlaceGalleryScreen(
         val lightboxItems = remember(uiState.photos, currentUserId) {
             uiState.photos.map { photo ->
                 val dateLabel = if (photo.isEdited && photo.createdAtLabel.isNotBlank()) {
-                    "${photo.createdAtLabel} • Diedit"
+                    "${photo.createdAtLabel} (diedit)"
                 } else {
                     photo.createdAtLabel.takeIf { it.isNotBlank() }
                 }

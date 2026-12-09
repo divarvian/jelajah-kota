@@ -56,7 +56,7 @@ class MyReviewsViewModel(
                     it.copy(
                         isLoading = false,
                         errorMessage = error.message
-                            ?: "Gagal memuat ulasan Anda. Periksa koneksi internet Anda."
+                            ?: "Gagal memuat ulasanmu. Periksa koneksi internetmu."
                     )
                 }
             }
@@ -73,7 +73,7 @@ class MyReviewsViewModel(
                     _uiState.update {
                         it.copy(
                             errorMessage = error.message
-                                ?: "Gagal menyegarkan ulasan Anda."
+                                ?: "Gagal menyegarkan ulasanmu."
                         )
                     }
                 }

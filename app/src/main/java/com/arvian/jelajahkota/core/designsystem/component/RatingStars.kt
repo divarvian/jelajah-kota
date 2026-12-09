@@ -198,11 +198,7 @@ fun InteractiveStarRatingBar(
         if (showVerbalLabel) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (selectedRating in 1..5) {
-                    "$selectedRating/5 • ${ReviewValidator.ratingLabel(selectedRating)}"
-                } else {
-                    ReviewValidator.ratingLabel(0)
-                },
+                text = ReviewValidator.ratingLabel(selectedRating),
                 fontFamily = Lato,
                 fontWeight = if (selectedRating in 1..5) FontWeight.Bold else FontWeight.Normal,
                 fontSize = 13.sp,

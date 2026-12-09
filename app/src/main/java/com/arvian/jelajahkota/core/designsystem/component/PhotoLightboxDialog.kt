@@ -449,7 +449,7 @@ private fun BrokenPhotoPlaceholder() {
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Periksa koneksi internet Anda lalu coba lagi.",
+            text = "Periksa koneksi internetmu lalu coba lagi.",
             fontFamily = Lato,
             fontSize = 12.sp,
             color = White.copy(alpha = 0.6f)

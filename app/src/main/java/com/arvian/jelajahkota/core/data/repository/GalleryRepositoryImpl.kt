@@ -156,7 +156,7 @@ class GalleryRepositoryImpl(
         val target = photos.value.firstOrNull { it.id == photoId }
             ?: return Result.failure(NoSuchElementException("Foto tidak ditemukan."))
         if (target.userId != activeUser.id) {
-            return Result.failure(IllegalAccessException("Anda hanya dapat mengedit keterangan foto milik sendiri."))
+            return Result.failure(IllegalAccessException("Kamu hanya dapat mengedit keterangan foto milik sendiri."))
         }
         val updated = target.copy(
             caption = caption.trim().take(VisitorPhoto.MAX_CAPTION_LENGTH),
@@ -175,7 +175,7 @@ class GalleryRepositoryImpl(
         val activeUser = sessionStore.currentUser.value
             ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
         if (photo.userId != activeUser.id) {
-            return Result.failure(IllegalAccessException("Anda hanya dapat menghapus foto milik sendiri."))
+            return Result.failure(IllegalAccessException("Kamu hanya dapat menghapus foto milik sendiri."))
         }
         photos.update { current -> current.filterNot { it.id == photo.id } }
         return Result.success(Unit)

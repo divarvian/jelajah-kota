@@ -139,7 +139,7 @@ class SupabaseReviewsRepositoryImpl(
             myReviewsLoaded.value = true
             Result.failure(
                 IllegalStateException(
-                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat ulasan Anda.")
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat ulasanmu.")
                 )
             )
         }
@@ -376,7 +376,7 @@ class SupabaseReviewsRepositoryImpl(
                     SupabaseErrorMapper.toUserMessage(
                         error = e,
                         fallback = "Gagal mengirim ulasan.",
-                        duplicateMessage = "Anda sudah pernah mengulas destinasi ini. Gunakan tombol Edit untuk memperbaruinya."
+                        duplicateMessage = "Kamu sudah pernah mengulas destinasi ini. Gunakan tombol Edit untuk memperbaruinya."
                     )
                 )
             )
@@ -498,7 +498,7 @@ class SupabaseReviewsRepositoryImpl(
 
         val target = findCachedReview(reviewId)
         if (target != null && target.userId == userId) {
-            return Result.failure(IllegalArgumentException("Anda tidak dapat menandai ulasan sendiri sebagai membantu."))
+            return Result.failure(IllegalArgumentException("Kamu tidak dapat menandai ulasan sendiri sebagai membantu."))
         }
 
         if (!inFlightHelpfulIds.add(reviewId)) {
@@ -550,7 +550,7 @@ class SupabaseReviewsRepositoryImpl(
 
         val target = findCachedReview(reviewId)
         if (target != null && target.userId == userId) {
-            return Result.failure(IllegalArgumentException("Anda tidak dapat melaporkan ulasan milik sendiri."))
+            return Result.failure(IllegalArgumentException("Kamu tidak dapat melaporkan ulasan milik sendiri."))
         }
 
         return try {
@@ -576,7 +576,7 @@ class SupabaseReviewsRepositoryImpl(
                     SupabaseErrorMapper.toUserMessage(
                         error = e,
                         fallback = "Gagal mengirim laporan ulasan.",
-                        duplicateMessage = "Anda sudah pernah melaporkan ulasan ini."
+                        duplicateMessage = "Kamu sudah pernah melaporkan ulasan ini."
                     )
                 )
             )

@@ -155,16 +155,16 @@ class SupabaseMappersAndErrorTest {
         assertTrue(network.contains("Koneksi internet"))
 
         val jwtExpired = SupabaseErrorMapper.toUserMessage(RuntimeException("JWT expired (401)"))
-        assertTrue(jwtExpired.contains("Sesi login Anda telah berakhir"))
+        assertTrue(jwtExpired.contains("Sesi login kamu telah berakhir"))
 
         val otpExpired = SupabaseErrorMapper.toUserMessage(RuntimeException("Token has expired or is invalid OTP"))
         assertTrue(otpExpired.contains("Kode verifikasi tidak valid"))
 
         val unique = SupabaseErrorMapper.toUserMessage(
             RuntimeException("duplicate key value violates unique constraint (23505)"),
-            duplicateMessage = "Anda sudah pernah mengulas destinasi ini."
+            duplicateMessage = "Kamu sudah pernah mengulas destinasi ini."
         )
-        assertEquals("Anda sudah pernah mengulas destinasi ini.", unique)
+        assertEquals("Kamu sudah pernah mengulas destinasi ini.", unique)
 
         val check = SupabaseErrorMapper.toUserMessage(RuntimeException("violates check constraint (23514)"))
         assertTrue(check.contains("tidak valid"))

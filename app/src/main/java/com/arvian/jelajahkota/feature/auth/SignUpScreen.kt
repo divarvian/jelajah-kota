@@ -170,7 +170,7 @@ fun SignUpScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Daftar untuk mulai merencanakan petualangan di Kota Malang",
+                text = "Buat akun untuk menyimpan favorit, jadwal, dan ulasanmu",
                 fontFamily = Lato,
                 fontWeight = FontWeight.Normal,
                 fontSize = 14.sp,
@@ -438,7 +438,7 @@ fun SignUpScreen(
             },
             title = {
                 Text(
-                    text = "Cek Email Anda",
+                    text = "Cek Emailmu",
                     fontFamily = JosefinSans,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
@@ -447,7 +447,7 @@ fun SignUpScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Pendaftaran berhasil! Kami telah mengirim tautan verifikasi ke $verifyEmail. Buka email tersebut lalu masuk ke akun Anda.",
+                        text = "Pendaftaran berhasil. Kami telah mengirim tautan verifikasi ke $verifyEmail. Buka email tersebut lalu masuk ke akunmu.",
                         fontFamily = Lato,
                         fontWeight = FontWeight.Normal,
                         fontSize = 13.sp,

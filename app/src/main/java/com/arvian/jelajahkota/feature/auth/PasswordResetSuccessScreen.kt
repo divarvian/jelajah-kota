@@ -79,7 +79,7 @@ fun PasswordResetSuccessScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Kata sandi Anda telah berhasil diperbarui. Silakan masuk kembali dengan menggunakan kata sandi baru Anda.",
+            text = "Kata sandi berhasil diperbarui. Silakan masuk kembali dengan kata sandi barumu.",
             fontFamily = Lato,
             fontWeight = FontWeight.Normal,
             fontSize = 14.sp,

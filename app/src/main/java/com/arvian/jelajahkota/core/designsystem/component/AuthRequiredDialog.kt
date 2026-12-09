@@ -39,7 +39,7 @@ fun AuthRequiredDialog(
         },
         text = {
             Text(
-                text = "Silakan masuk atau daftar akun JelajahKota agar Anda dapat $actionLabel serta menyinkronkan aktivitas di semua perangkat.",
+                text = "Masuk atau daftar akun JelajahKota untuk $actionLabel dan menyimpannya di akunmu.",
                 fontFamily = Lato,
                 fontSize = 14.sp,
                 lineHeight = 20.sp
