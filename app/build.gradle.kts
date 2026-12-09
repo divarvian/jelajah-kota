@@ -103,8 +103,9 @@ dependencies {
     // Navigation
     implementation(libs.androidx.navigation.compose)
 
-    // Local Persistence
+    // Local Persistence & Background Reminders
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime)
 
     // Coroutines & Serialization
     implementation(libs.kotlinx.coroutines.core)
@@ -116,6 +117,7 @@ dependencies {
     implementation(libs.supabase.postgrest)
     implementation(libs.supabase.auth)
     implementation(libs.supabase.storage)
+    implementation(libs.supabase.functions)
     implementation(libs.ktor.client.android)
 
     // Image Loading (Coil 3)

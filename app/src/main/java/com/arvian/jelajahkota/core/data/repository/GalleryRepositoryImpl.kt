@@ -13,7 +13,7 @@ import java.io.File
 
 /**
  * Offline / local demo implementation of [GalleryRepository].
- * Enforces identical upload validation (<= 5 MB, MIME + magic bytes) and owner-only deletion.
+ * Enforces identical upload validation (<= 5 MB, MIME + magic bytes) and owner-only caption edit/deletion.
  */
 class GalleryRepositoryImpl(
     private val sessionStore: UserSessionStore = UserSessionStore(),
@@ -96,6 +96,21 @@ class GalleryRepositoryImpl(
     override fun getPhotosForPlace(placeId: String): Flow<List<VisitorPhoto>> =
         photos.map { list -> list.filter { it.placeId == placeId } }
 
+    override suspend fun syncUploaderProfile(userId: String, fullName: String, avatarUrl: String?) {
+        if (userId.isBlank()) return
+        val cleanName = fullName.ifBlank { "Penjelajah" }
+        val cleanAvatar = avatarUrl?.takeIf { it.isNotBlank() }
+        photos.update { current ->
+            current.map { p ->
+                if (p.userId == userId) {
+                    p.copy(uploaderName = cleanName, uploaderAvatarUrl = cleanAvatar)
+                } else {
+                    p
+                }
+            }
+        }
+    }
+
     override suspend fun uploadPhoto(
         placeId: String,
         bytes: ByteArray,
@@ -124,14 +139,31 @@ class GalleryRepositoryImpl(
             placeId = placeId,
             userId = activeUser.id,
             uploaderName = activeUser.fullName.ifBlank { "Penjelajah" },
+            uploaderAvatarUrl = activeUser.avatarUrl,
             storagePath = "${activeUser.id}/$placeId/$id.${validated.extension}",
             imageUrl = localUri,
             fallbackResId = R.drawable.img_destination_photo,
-            caption = caption.trim().take(300),
+            caption = caption.trim().take(VisitorPhoto.MAX_CAPTION_LENGTH),
             createdAtLabel = "Baru saja"
         )
         photos.update { current -> listOf(created) + current }
         return Result.success(created)
+    }
+
+    override suspend fun updatePhotoCaption(photoId: String, caption: String): Result<VisitorPhoto> {
+        val activeUser = sessionStore.currentUser.value
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        val target = photos.value.firstOrNull { it.id == photoId }
+            ?: return Result.failure(NoSuchElementException("Foto tidak ditemukan."))
+        if (target.userId != activeUser.id) {
+            return Result.failure(IllegalAccessException("Anda hanya dapat mengedit keterangan foto milik sendiri."))
+        }
+        val updated = target.copy(
+            caption = caption.trim().take(VisitorPhoto.MAX_CAPTION_LENGTH),
+            isEdited = true
+        )
+        photos.update { current -> current.map { if (it.id == photoId) updated else it } }
+        return Result.success(updated)
     }
 
     override suspend fun deletePhoto(photo: VisitorPhoto): Result<Unit> {

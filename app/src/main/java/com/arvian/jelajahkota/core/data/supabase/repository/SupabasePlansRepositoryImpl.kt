@@ -1,17 +1,20 @@
 package com.arvian.jelajahkota.core.data.supabase.repository
 
+import com.arvian.jelajahkota.core.common.dispatcher.DefaultDispatcherProvider
+import com.arvian.jelajahkota.core.common.dispatcher.DispatcherProvider
 import com.arvian.jelajahkota.core.data.supabase.SupabaseErrorMapper
 import com.arvian.jelajahkota.core.data.supabase.dto.SupabaseMappers.toDomain
 import com.arvian.jelajahkota.core.data.supabase.dto.VisitPlanDto
 import com.arvian.jelajahkota.core.data.supabase.dto.VisitPlanInsertDto
+import com.arvian.jelajahkota.core.data.supabase.dto.VisitPlanUpdateDto
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
 import com.arvian.jelajahkota.core.domain.repository.PlansRepository
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,12 +24,18 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
+/**
+ * Full 3NF Supabase [PlansRepository]:
+ * - Joins live `place:places(name, location, image_url)` (preserves remote photos across restarts)
+ * - Supports full CRUD: Create, Read, Update (`start_date`, `end_date`, `visitor_count`, `notes`), Delete
+ */
 class SupabasePlansRepositoryImpl(
     private val client: SupabaseClient,
-    private val authRepository: SupabaseAuthRepositoryImpl
+    private val authRepository: SupabaseAuthRepositoryImpl,
+    dispatchers: DispatcherProvider = DefaultDispatcherProvider()
 ) : PlansRepository {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val plans = MutableStateFlow<List<VisitPlan>>(emptyList())
 
     init {
@@ -41,12 +50,17 @@ class SupabasePlansRepositoryImpl(
         }
     }
 
+    override suspend fun refresh() {
+        val userId = authRepository.currentUserIdOrNull() ?: return
+        refreshPlans(userId)
+    }
+
     private suspend fun refreshPlans(userId: String) {
         try {
             val rows = client.from("visit_plans")
-                .select {
+                .select(columns = PLAN_SELECT_COLUMNS) {
                     filter { eq("user_id", userId) }
-                    order("created_at", Order.DESCENDING)
+                    order("start_date", Order.ASCENDING)
                 }
                 .decodeList<VisitPlanDto>()
             plans.value = rows.map { it.toDomain() }
@@ -66,39 +80,94 @@ class SupabasePlansRepositoryImpl(
         val userId = authRepository.currentUserIdOrNull()
             ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu untuk menyimpan rencana."))
 
-        val startIso = if (plan.startEpochDay != 0L) {
-            LocalDate.ofEpochDay(plan.startEpochDay).toString()
-        } else {
-            LocalDate.now().toString()
-        }
-        val endIso = if (plan.endEpochDay != 0L) {
-            LocalDate.ofEpochDay(plan.endEpochDay).toString()
-        } else {
-            startIso
-        }
+        val startDate = if (plan.startEpochDay != 0L) LocalDate.ofEpochDay(plan.startEpochDay) else LocalDate.now()
+        val endDate = if (plan.endEpochDay != 0L) LocalDate.ofEpochDay(plan.endEpochDay) else startDate
+        val validEnd = if (endDate.isBefore(startDate)) startDate else endDate
 
         val payload = VisitPlanInsertDto(
             userId = userId,
             placeId = plan.placeId,
-            placeName = plan.placeName,
-            placeLocation = plan.placeLocation,
-            startDate = startIso,
-            endDate = endIso,
-            visitorCount = plan.visitorCount.coerceIn(1, 50),
-            notes = plan.notes.trim().take(1000)
+            startDate = startDate.toString(),
+            endDate = validEnd.toString(),
+            visitorCount = plan.visitorCount.coerceIn(VisitPlan.MIN_VISITORS, VisitPlan.MAX_VISITORS),
+            notes = plan.notes.trim().take(VisitPlan.MAX_NOTES_LENGTH)
         )
 
         return try {
             val saved = client.from("visit_plans")
-                .insert(payload) { select() }
+                .insert(payload) { select(columns = PLAN_SELECT_COLUMNS) }
                 .decodeSingle<VisitPlanDto>()
-                .toDomain(plan.imageUrl)
-            plans.update { current -> listOf(saved) + current }
+                .toDomain(
+                    fallbackPlaceName = plan.placeName,
+                    fallbackPlaceLocation = plan.placeLocation,
+                    fallbackImageUrl = plan.imageUrl
+                )
+            plans.update { current ->
+                (listOf(saved) + current.filterNot { it.id == saved.id })
+                    .sortedBy { it.startEpochDay }
+            }
             Result.success(saved)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Gagal menyimpan rencana kunjungan.")))
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal menyimpan rencana kunjungan.")
+                )
+            )
+        }
+    }
+
+    override suspend fun updatePlan(
+        planId: String,
+        startEpochDay: Long,
+        endEpochDay: Long,
+        visitorCount: Int,
+        notes: String
+    ): Result<VisitPlan> {
+        val userId = authRepository.currentUserIdOrNull()
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        if (endEpochDay < startEpochDay) {
+            return Result.failure(IllegalArgumentException("Tanggal selesai tidak boleh sebelum tanggal mulai."))
+        }
+
+        val payload = VisitPlanUpdateDto(
+            startDate = LocalDate.ofEpochDay(startEpochDay).toString(),
+            endDate = LocalDate.ofEpochDay(endEpochDay).toString(),
+            visitorCount = visitorCount.coerceIn(VisitPlan.MIN_VISITORS, VisitPlan.MAX_VISITORS),
+            notes = notes.trim().take(VisitPlan.MAX_NOTES_LENGTH)
+        )
+
+        val existingPlan = plans.value.firstOrNull { it.id == planId }
+
+        return try {
+            val saved = client.from("visit_plans")
+                .update(payload) {
+                    select(columns = PLAN_SELECT_COLUMNS)
+                    filter {
+                        eq("id", planId)
+                        eq("user_id", userId)
+                    }
+                }
+                .decodeSingle<VisitPlanDto>()
+                .toDomain(
+                    fallbackPlaceName = existingPlan?.placeName ?: "Destinasi Wisata",
+                    fallbackPlaceLocation = existingPlan?.placeLocation.orEmpty(),
+                    fallbackImageUrl = existingPlan?.imageUrl
+                )
+            plans.update { current ->
+                current.map { if (it.id == planId) saved else it }
+                    .sortedBy { it.startEpochDay }
+            }
+            Result.success(saved)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memperbarui rencana kunjungan.")
+                )
+            )
         }
     }
 
@@ -117,7 +186,18 @@ class SupabasePlansRepositoryImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Gagal menghapus rencana kunjungan.")))
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal menghapus rencana kunjungan.")
+                )
+            )
         }
+    }
+
+    companion object {
+        internal val PLAN_SELECT_COLUMNS = Columns.raw(
+            "id, user_id, place_id, start_date, end_date, visitor_count, notes, created_at, " +
+                "place:places(name, location, image_url)"
+        )
     }
 }

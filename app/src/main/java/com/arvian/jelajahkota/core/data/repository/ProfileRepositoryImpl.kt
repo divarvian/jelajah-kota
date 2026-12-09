@@ -7,15 +7,22 @@ import com.arvian.jelajahkota.core.domain.repository.ProfileRepository
 import com.arvian.jelajahkota.core.domain.validation.ProfileValidator
 import kotlinx.coroutines.flow.Flow
 import java.io.File
+import java.net.URI
 
 class ProfileRepositoryImpl(
     private val sessionStore: UserSessionStore = UserSessionStore(),
-    private val cacheDir: File? = null
+    private val cacheDir: File? = null,
+    private val onProfileUpdated: (suspend (User) -> Unit)? = null
 ) : ProfileRepository {
 
-    constructor(sessionStore: UserSessionStore, context: Context) : this(
+    constructor(
+        sessionStore: UserSessionStore,
+        context: Context,
+        onProfileUpdated: (suspend (User) -> Unit)? = null
+    ) : this(
         sessionStore = sessionStore,
-        cacheDir = File(context.cacheDir, "local_avatars").apply { mkdirs() }
+        cacheDir = File(context.cacheDir, "local_avatars").apply { mkdirs() },
+        onProfileUpdated = onProfileUpdated
     )
 
     override fun getProfile(): Flow<User?> = sessionStore.currentUser
@@ -51,6 +58,7 @@ class ProfileRepositoryImpl(
             gender = validated.genderCode.orEmpty()
         )
         sessionStore.setUser(updatedUser)
+        runCatching { onProfileUpdated?.invoke(updatedUser) }
         return Result.success(updatedUser)
     }
 
@@ -58,8 +66,10 @@ class ProfileRepositoryImpl(
         val activeUser = sessionStore.currentUser.value
             ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu untuk mengganti foto profil."))
 
+        deleteLocalAvatarFile(activeUser.avatarUrl, keepUri = avatarUri)
         val updatedUser = activeUser.copy(avatarUrl = avatarUri)
         sessionStore.setUser(updatedUser)
+        runCatching { onProfileUpdated?.invoke(updatedUser) }
         return Result.success(updatedUser)
     }
 
@@ -81,5 +91,25 @@ class ProfileRepositoryImpl(
             "local://avatar_${System.currentTimeMillis()}.${validated.extension}"
         }
         return updateAvatar(uriString)
+    }
+
+    override suspend fun removeAvatar(): Result<User> {
+        val activeUser = sessionStore.currentUser.value
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        deleteLocalAvatarFile(activeUser.avatarUrl, keepUri = null)
+        val updatedUser = activeUser.copy(avatarUrl = null, avatarStoragePath = null)
+        sessionStore.setUser(updatedUser)
+        runCatching { onProfileUpdated?.invoke(updatedUser) }
+        return Result.success(updatedUser)
+    }
+
+    private fun deleteLocalAvatarFile(oldUri: String?, keepUri: String?) {
+        if (oldUri.isNullOrBlank() || oldUri == keepUri || !oldUri.startsWith("file:")) return
+        runCatching {
+            val file = File(URI(oldUri))
+            if (cacheDir != null && file.parentFile?.canonicalPath == cacheDir.canonicalPath) {
+                file.delete()
+            }
+        }
     }
 }

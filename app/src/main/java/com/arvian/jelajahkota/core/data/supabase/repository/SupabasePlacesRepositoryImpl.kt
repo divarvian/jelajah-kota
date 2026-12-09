@@ -1,10 +1,11 @@
 package com.arvian.jelajahkota.core.data.supabase.repository
 
+import com.arvian.jelajahkota.core.common.dispatcher.DefaultDispatcherProvider
+import com.arvian.jelajahkota.core.common.dispatcher.DispatcherProvider
 import com.arvian.jelajahkota.core.data.repository.PlacesRepositoryImpl
 import com.arvian.jelajahkota.core.data.supabase.dto.CategoryDto
 import com.arvian.jelajahkota.core.data.supabase.dto.CityDto
 import com.arvian.jelajahkota.core.data.supabase.dto.PlaceDto
-import com.arvian.jelajahkota.core.data.supabase.dto.PlacePhotoDto
 import com.arvian.jelajahkota.core.data.supabase.dto.SupabaseMappers.toDomain
 import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
@@ -12,11 +13,13 @@ import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,17 +28,17 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
- * Supabase PostgREST-backed [PlacesRepository] with resilient local Malang seed fallback
- * so discovery works offline or before remote migrations/seed have been applied.
+ * Supabase PostgREST-backed [PlacesRepository] using full 3NF embedded joins
+ * (`city:cities(name)`, `category:categories(name)`, `place_photos(image_url, sort_order)`)
+ * fetched in parallel for minimal cold-start latency, with curated Malang offline fallback.
  */
 class SupabasePlacesRepositoryImpl(
     private val client: SupabaseClient,
-    private val fallbackLocal: PlacesRepositoryImpl = PlacesRepositoryImpl()
+    private val fallbackLocal: PlacesRepositoryImpl = PlacesRepositoryImpl(),
+    dispatchers: DispatcherProvider = DefaultDispatcherProvider()
 ) : PlacesRepository {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // Seed synchronously from local Malang catalog for zero-jank frame-0 rendering,
-    // then refresh live from Supabase PostgREST in the background.
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val citiesState = MutableStateFlow(fallbackLocal.getCachedCityDestinations())
     private val categoriesState = MutableStateFlow(fallbackLocal.getCachedCategories())
     private val placesState = MutableStateFlow(fallbackLocal.getCachedPlaces())
@@ -48,35 +51,49 @@ class SupabasePlacesRepositoryImpl(
 
     suspend fun refreshFromRemote() {
         try {
-            val remoteCities = client.from("cities")
-                .select { order("sort_order", Order.ASCENDING) }
-                .decodeList<CityDto>()
-                .map { it.toDomain() }
-            if (remoteCities.isNotEmpty()) {
-                citiesState.value = remoteCities
-            }
+            coroutineScope {
+                val citiesDeferred = async {
+                    client.from("cities")
+                        .select { order("sort_order", Order.ASCENDING) }
+                        .decodeList<CityDto>()
+                        .map { it.toDomain() }
+                }
+                val categoriesDeferred = async {
+                    client.from("categories")
+                        .select { order("sort_order", Order.ASCENDING) }
+                        .decodeList<CategoryDto>()
+                        .map { it.toDomain() }
+                }
+                val placesDeferred = async {
+                    client.from("places")
+                        .select(columns = PLACE_SELECT_COLUMNS) {
+                            order("is_popular", Order.DESCENDING)
+                        }
+                        .decodeList<PlaceDto>()
+                }
 
-            val remoteCategories = client.from("categories")
-                .select { order("sort_order", Order.ASCENDING) }
-                .decodeList<CategoryDto>()
-                .map { it.toDomain() }
-            if (remoteCategories.isNotEmpty()) {
-                categoriesState.value = remoteCategories
-            }
+                val remoteCities = citiesDeferred.await()
+                val remoteCategories = categoriesDeferred.await()
+                val remotePlaceDtos = placesDeferred.await()
 
-            val remotePhotos = runCatching {
-                client.from("place_photos")
-                    .select { order("sort_order", Order.ASCENDING) }
-                    .decodeList<PlacePhotoDto>()
-            }.getOrDefault(emptyList())
-            val photosByPlace = remotePhotos.groupBy({ it.placeId }, { it.imageUrl })
+                if (remoteCities.isNotEmpty()) {
+                    citiesState.value = remoteCities
+                }
+                if (remoteCategories.isNotEmpty()) {
+                    categoriesState.value = remoteCategories
+                }
 
-            val remotePlaces = client.from("places")
-                .select { order("is_popular", Order.DESCENDING) }
-                .decodeList<PlaceDto>()
-                .map { dto -> dto.toDomain(photosByPlace[dto.id].orEmpty()) }
-            if (remotePlaces.isNotEmpty()) {
-                placesState.value = remotePlaces
+                val cityNames = (if (remoteCities.isNotEmpty()) remoteCities else citiesState.value)
+                    .associate { it.id to it.name }
+                val categoryNames = (if (remoteCategories.isNotEmpty()) remoteCategories else categoriesState.value)
+                    .associate { it.id to it.name }
+
+                val mappedPlaces = remotePlaceDtos.map { dto ->
+                    dto.toDomain(cityNameById = cityNames, categoryNameById = categoryNames)
+                }
+                if (mappedPlaces.isNotEmpty()) {
+                    placesState.value = mappedPlaces
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -154,5 +171,11 @@ class SupabasePlacesRepositoryImpl(
 
             matchesQuery && matchesCity && matchesCategory
         }
+    }
+
+    companion object {
+        internal val PLACE_SELECT_COLUMNS = Columns.raw(
+            "*, city:cities(name), category:categories(name), place_photos(image_url, sort_order)"
+        )
     }
 }

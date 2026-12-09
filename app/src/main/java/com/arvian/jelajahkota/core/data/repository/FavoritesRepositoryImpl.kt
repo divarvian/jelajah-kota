@@ -30,7 +30,7 @@ class FavoritesRepositoryImpl(
         ids.contains(placeId)
     }
 
-    override suspend fun toggleFavorite(placeId: String): Boolean {
+    override suspend fun toggleFavorite(placeId: String): Result<Boolean> {
         var isNowFavorite = false
         favoriteIds.update { current ->
             if (current.contains(placeId)) {
@@ -41,6 +41,6 @@ class FavoritesRepositoryImpl(
                 current + placeId
             }
         }
-        return isNowFavorite
+        return Result.success(isNowFavorite)
     }
 }

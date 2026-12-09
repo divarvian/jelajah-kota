@@ -1,8 +1,11 @@
 package com.arvian.jelajahkota.core.data.supabase.repository
 
+import com.arvian.jelajahkota.core.common.dispatcher.DefaultDispatcherProvider
+import com.arvian.jelajahkota.core.common.dispatcher.DispatcherProvider
 import com.arvian.jelajahkota.core.data.supabase.SupabaseErrorMapper
 import com.arvian.jelajahkota.core.data.supabase.dto.ProfileDto
 import com.arvian.jelajahkota.core.data.supabase.dto.SupabaseMappers.toDomain
+import com.arvian.jelajahkota.core.domain.model.SignUpOutcome
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
 import io.github.jan.supabase.SupabaseClient
@@ -11,10 +14,11 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.auth.user.UserInfo
+import io.github.jan.supabase.functions.functions
 import io.github.jan.supabase.postgrest.from
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,10 +30,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 class SupabaseAuthRepositoryImpl(
-    private val client: SupabaseClient
+    private val client: SupabaseClient,
+    dispatchers: DispatcherProvider = DefaultDispatcherProvider()
 ) : AuthRepository {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val _currentUser = MutableStateFlow<User?>(null)
     val currentUserState: Flow<User?> = _currentUser.asStateFlow()
 
@@ -103,11 +108,19 @@ class SupabaseAuthRepositoryImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Gagal masuk. Periksa kembali email dan kata sandi Anda.")))
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal masuk. Periksa kembali email dan kata sandi Anda.")
+                )
+            )
         }
     }
 
-    override suspend fun signUp(fullName: String, email: String, password: String): Result<User> {
+    override suspend fun signUp(
+        fullName: String,
+        email: String,
+        password: String
+    ): Result<SignUpOutcome> {
         val trimmedName = fullName.trim()
         val trimmedEmail = email.trim()
         return try {
@@ -118,23 +131,41 @@ class SupabaseAuthRepositoryImpl(
                     put("full_name", trimmedName)
                 }
             }
-            val authUser = client.auth.currentUserOrNull()
-            if (authUser != null) {
+            val session = client.auth.currentSessionOrNull()
+            val authUser = session?.user ?: client.auth.currentUserOrNull()
+            if (session != null && authUser != null) {
                 val user = loadOrBuildUser(authUser).copy(fullName = trimmedName.ifBlank { "Penjelajah" })
                 _currentUser.value = user
-                Result.success(user)
+                Result.success(SignUpOutcome.SignedIn(user))
             } else {
-                // Email confirmation enabled on server: notify cleanly
-                Result.failure(
-                    IllegalStateException(
-                        "Pendaftaran berhasil! Silakan verifikasi tautan yang dikirim ke $trimmedEmail sebelum masuk."
-                    )
-                )
+                // Email confirmation enabled on server: return positive outcome (not failure)
+                Result.success(SignUpOutcome.EmailConfirmationRequired(trimmedEmail))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Gagal membuat akun baru.")))
+            Result.failure(
+                IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Gagal membuat akun baru."))
+            )
+        }
+    }
+
+    override suspend fun resendVerificationEmail(email: String): Result<Unit> {
+        val trimmed = email.trim()
+        if (trimmed.isBlank()) {
+            return Result.failure(IllegalArgumentException("Alamat email tidak boleh kosong."))
+        }
+        return try {
+            client.auth.resendEmail(OtpType.Email.SIGNUP, trimmed)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal mengirim ulang email verifikasi.")
+                )
+            )
         }
     }
 
@@ -145,7 +176,11 @@ class SupabaseAuthRepositoryImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Gagal mengirim kode reset kata sandi.")))
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal mengirim kode reset kata sandi.")
+                )
+            )
         }
     }
 
@@ -163,7 +198,11 @@ class SupabaseAuthRepositoryImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Kode OTP salah atau telah kedaluwarsa.")))
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Kode OTP salah atau telah kedaluwarsa.")
+                )
+            )
         }
     }
 
@@ -179,7 +218,77 @@ class SupabaseAuthRepositoryImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Result.failure(IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Gagal memperbarui kata sandi.")))
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memperbarui kata sandi.")
+                )
+            )
+        }
+    }
+
+    override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> {
+        val activeUser = _currentUser.value
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        if (currentPassword.isBlank()) {
+            return Result.failure(IllegalArgumentException("Kata sandi saat ini wajib diisi."))
+        }
+        if (newPassword.length < 8) {
+            return Result.failure(IllegalArgumentException("Kata sandi baru minimal 8 karakter."))
+        }
+        if (currentPassword == newPassword) {
+            return Result.failure(IllegalArgumentException("Kata sandi baru harus berbeda dari kata sandi saat ini."))
+        }
+
+        return try {
+            // Re-authenticate first to verify current password ownership
+            client.auth.signInWith(Email) {
+                this.email = activeUser.email
+                this.password = currentPassword
+            }
+            client.auth.updateUser {
+                password = newPassword
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            val raw = e.message.orEmpty().lowercase()
+            val message = if (raw.contains("invalid login credentials") || raw.contains("invalid_credentials")) {
+                "Kata sandi saat ini salah. Silakan periksa kembali."
+            } else {
+                SupabaseErrorMapper.toUserMessage(e, "Gagal mengubah kata sandi.")
+            }
+            Result.failure(IllegalStateException(message))
+        }
+    }
+
+    override suspend fun deleteAccount(): Result<Unit> {
+        val session = client.auth.currentSessionOrNull()
+        if (session == null || currentUserIdOrNull() == null) {
+            return Result.failure(IllegalStateException("Sesi login Anda telah berakhir. Silakan masuk kembali."))
+        }
+
+        return try {
+            val response = client.functions.invoke(function = "delete-account")
+            if (!response.status.isSuccess()) {
+                return Result.failure(
+                    IllegalStateException("Gagal menghapus akun di server (kode ${response.status.value}).")
+                )
+            }
+            runCatching { client.auth.signOut() }
+            _currentUser.value = null
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(
+                        e,
+                        "Gagal menghapus akun. Pastikan koneksi internet stabil dan coba lagi."
+                    )
+                )
+            )
         }
     }
 
@@ -194,7 +303,9 @@ class SupabaseAuthRepositoryImpl(
             throw e
         } catch (e: Throwable) {
             _currentUser.value = null
-            Result.failure(IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Gagal keluar dari akun.")))
+            Result.failure(
+                IllegalStateException(SupabaseErrorMapper.toUserMessage(e, "Gagal keluar dari akun."))
+            )
         }
     }
 }

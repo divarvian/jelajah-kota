@@ -16,4 +16,5 @@ interface ProfileRepository {
     suspend fun updateAvatar(avatarUri: String): Result<User>
     suspend fun uploadAvatar(bytes: ByteArray, declaredMimeType: String?): Result<User> =
         updateAvatar("local://avatar_${System.currentTimeMillis()}.webp")
+    suspend fun removeAvatar(): Result<User>
 }

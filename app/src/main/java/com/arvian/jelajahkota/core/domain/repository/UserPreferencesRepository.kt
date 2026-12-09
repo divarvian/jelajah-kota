@@ -9,8 +9,7 @@ interface UserPreferencesRepository {
     fun observeAppSettings(): Flow<AppSettings>
     suspend fun setLocationEnabled(enabled: Boolean)
     suspend fun setDarkModeEnabled(enabled: Boolean)
-    suspend fun setPushNotificationsEnabled(enabled: Boolean)
-    suspend fun setEmailNotificationsEnabled(enabled: Boolean)
+    suspend fun setPlanRemindersEnabled(enabled: Boolean)
     fun getRememberedEmail(): Flow<String?>
     suspend fun setRememberedEmail(email: String?)
 }

@@ -1,5 +1,8 @@
 package com.arvian.jelajahkota.core.data.supabase.repository
 
+import com.arvian.jelajahkota.core.common.dispatcher.DefaultDispatcherProvider
+import com.arvian.jelajahkota.core.common.dispatcher.DispatcherProvider
+import com.arvian.jelajahkota.core.data.supabase.SupabaseErrorMapper
 import com.arvian.jelajahkota.core.data.supabase.dto.FavoriteDto
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.repository.FavoritesRepository
@@ -8,7 +11,6 @@ import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,10 +23,11 @@ import kotlinx.coroutines.launch
 class SupabaseFavoritesRepositoryImpl(
     private val client: SupabaseClient,
     private val placesRepository: PlacesRepository,
-    private val authRepository: SupabaseAuthRepositoryImpl
+    private val authRepository: SupabaseAuthRepositoryImpl,
+    dispatchers: DispatcherProvider = DefaultDispatcherProvider()
 ) : FavoritesRepository {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val favoriteIds = MutableStateFlow<Set<String>>(emptySet())
 
     init {
@@ -37,6 +40,11 @@ class SupabaseFavoritesRepositoryImpl(
                 }
             }
         }
+    }
+
+    override suspend fun refresh() {
+        val userId = authRepository.currentUserIdOrNull() ?: return
+        refreshFavorites(userId)
     }
 
     private suspend fun refreshFavorites(userId: String) {
@@ -64,8 +72,9 @@ class SupabaseFavoritesRepositoryImpl(
     override fun isFavorite(placeId: String): Flow<Boolean> =
         favoriteIds.map { placeId in it }
 
-    override suspend fun toggleFavorite(placeId: String): Boolean {
-        val userId = authRepository.currentUserIdOrNull() ?: return false
+    override suspend fun toggleFavorite(placeId: String): Result<Boolean> {
+        val userId = authRepository.currentUserIdOrNull()
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu untuk menyimpan favorit."))
         val currentlyFavorite = placeId in favoriteIds.value
         val nextState = !currentlyFavorite
 
@@ -85,15 +94,19 @@ class SupabaseFavoritesRepositoryImpl(
                     }
                 }
             }
-            nextState
+            Result.success(nextState)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            // Revert optimistic toggle if remote write fails
+        } catch (e: Throwable) {
+            // Revert optimistic toggle if remote write fails and surface error cleanly
             favoriteIds.update { current ->
                 if (currentlyFavorite) current + placeId else current - placeId
             }
-            currentlyFavorite
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memperbarui daftar favorit.")
+                )
+            )
         }
     }
 }

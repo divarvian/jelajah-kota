@@ -8,6 +8,8 @@ import com.arvian.jelajahkota.core.common.dispatcher.DefaultDispatcherProvider
 import com.arvian.jelajahkota.core.common.dispatcher.DispatcherProvider
 import com.arvian.jelajahkota.core.common.location.AndroidLocationProvider
 import com.arvian.jelajahkota.core.common.location.LocationProvider
+import com.arvian.jelajahkota.core.common.notification.PlanReminderScheduler
+import com.arvian.jelajahkota.core.common.notification.WorkManagerPlanReminderScheduler
 import com.arvian.jelajahkota.core.data.preferences.UserPreferencesRepositoryImpl
 import com.arvian.jelajahkota.core.data.repository.AuthRepositoryImpl
 import com.arvian.jelajahkota.core.data.repository.FavoritesRepositoryImpl
@@ -26,6 +28,7 @@ import com.arvian.jelajahkota.core.data.supabase.repository.SupabasePlacesReposi
 import com.arvian.jelajahkota.core.data.supabase.repository.SupabasePlansRepositoryImpl
 import com.arvian.jelajahkota.core.data.supabase.repository.SupabaseProfileRepositoryImpl
 import com.arvian.jelajahkota.core.data.supabase.repository.SupabaseReviewsRepositoryImpl
+import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
 import com.arvian.jelajahkota.core.domain.repository.FavoritesRepository
 import com.arvian.jelajahkota.core.domain.repository.GalleryRepository
@@ -35,6 +38,10 @@ import com.arvian.jelajahkota.core.domain.repository.ProfileRepository
 import com.arvian.jelajahkota.core.domain.repository.ReviewsRepository
 import com.arvian.jelajahkota.core.domain.repository.UserPreferencesRepository
 import com.arvian.jelajahkota.navigation.MainShellCoordinator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 private val Context.userDataStore: DataStore<Preferences> by preferencesDataStore(name = "jelajahkota_preferences")
 
@@ -49,6 +56,7 @@ interface AppContainer {
     val isSupabaseEnabled: Boolean
     val mainShellCoordinator: MainShellCoordinator
     val locationProvider: LocationProvider
+    val planReminderScheduler: PlanReminderScheduler
     val preferencesRepository: UserPreferencesRepository
     val placesRepository: PlacesRepository
     val authRepository: AuthRepository
@@ -66,6 +74,9 @@ class DefaultAppContainer(context: Context) : AppContainer {
     private val supabaseProvider = SupabaseClientProvider(supabaseConfig)
     private val localSessionStore = UserSessionStore()
 
+    override val dispatchers: DispatcherProvider = DefaultDispatcherProvider()
+    private val appScope = CoroutineScope(SupervisorJob() + dispatchers.io)
+
     override val isSupabaseEnabled: Boolean = supabaseProvider.isConfigured
 
     override val mainShellCoordinator: MainShellCoordinator = MainShellCoordinator()
@@ -74,11 +85,13 @@ class DefaultAppContainer(context: Context) : AppContainer {
         AndroidLocationProvider(appContext)
     }
 
-    private val supabaseAuthRepo: SupabaseAuthRepositoryImpl by lazy {
-        SupabaseAuthRepositoryImpl(supabaseProvider.client)
+    override val planReminderScheduler: PlanReminderScheduler by lazy {
+        WorkManagerPlanReminderScheduler(appContext)
     }
 
-    override val dispatchers: DispatcherProvider = DefaultDispatcherProvider()
+    private val supabaseAuthRepo: SupabaseAuthRepositoryImpl by lazy {
+        SupabaseAuthRepositoryImpl(supabaseProvider.client, dispatchers)
+    }
 
     override val preferencesRepository: UserPreferencesRepository by lazy {
         UserPreferencesRepositoryImpl(appContext.userDataStore)
@@ -86,7 +99,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val placesRepository: PlacesRepository by lazy {
         if (isSupabaseEnabled) {
-            SupabasePlacesRepositoryImpl(supabaseProvider.client)
+            SupabasePlacesRepositoryImpl(supabaseProvider.client, dispatchers = dispatchers)
         } else {
             PlacesRepositoryImpl()
         }
@@ -102,7 +115,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val plansRepository: PlansRepository by lazy {
         if (isSupabaseEnabled) {
-            SupabasePlansRepositoryImpl(supabaseProvider.client, supabaseAuthRepo)
+            SupabasePlansRepositoryImpl(supabaseProvider.client, supabaseAuthRepo, dispatchers)
         } else {
             PlansRepositoryImpl()
         }
@@ -110,7 +123,12 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val favoritesRepository: FavoritesRepository by lazy {
         if (isSupabaseEnabled) {
-            SupabaseFavoritesRepositoryImpl(supabaseProvider.client, placesRepository, supabaseAuthRepo)
+            SupabaseFavoritesRepositoryImpl(
+                supabaseProvider.client,
+                placesRepository,
+                supabaseAuthRepo,
+                dispatchers
+            )
         } else {
             FavoritesRepositoryImpl(placesRepository)
         }
@@ -121,18 +139,32 @@ class DefaultAppContainer(context: Context) : AppContainer {
             SupabaseReviewsRepositoryImpl(
                 client = supabaseProvider.client,
                 authRepository = supabaseAuthRepo,
-                onReviewsMutated = { placesRepository.refresh() }
+                onReviewsMutated = { placesRepository.refresh() },
+                dispatchers = dispatchers
             )
         } else {
-            ReviewsRepositoryImpl()
+            ReviewsRepositoryImpl(localSessionStore)
         }
+    }
+
+    private suspend fun propagateLiveAuthorProfile(saved: User) {
+        reviewsRepository.syncAuthorProfile(saved.id, saved.fullName, saved.avatarUrl)
+        galleryRepository.syncUploaderProfile(saved.id, saved.fullName, saved.avatarUrl)
     }
 
     override val profileRepository: ProfileRepository by lazy {
         if (isSupabaseEnabled) {
-            SupabaseProfileRepositoryImpl(supabaseProvider.client, supabaseAuthRepo)
+            SupabaseProfileRepositoryImpl(
+                client = supabaseProvider.client,
+                authRepository = supabaseAuthRepo,
+                onProfileUpdated = ::propagateLiveAuthorProfile
+            )
         } else {
-            ProfileRepositoryImpl(localSessionStore, appContext)
+            ProfileRepositoryImpl(
+                sessionStore = localSessionStore,
+                context = appContext,
+                onProfileUpdated = ::propagateLiveAuthorProfile
+            )
         }
     }
 
@@ -141,6 +173,25 @@ class DefaultAppContainer(context: Context) : AppContainer {
             SupabaseGalleryRepositoryImpl(supabaseProvider.client, supabaseAuthRepo)
         } else {
             GalleryRepositoryImpl(localSessionStore, appContext)
+        }
+    }
+
+    init {
+        // Keep WorkManager local H-1 & Hari-H plan reminders synchronized automatically
+        appScope.launch {
+            combine(
+                plansRepository.getPlans(),
+                authRepository.getCurrentUser(),
+                preferencesRepository.observeAppSettings()
+            ) { plans, user, settings ->
+                val activePlans = if (user != null) plans else emptyList()
+                val shouldSchedule = user != null &&
+                    settings.planRemindersEnabled &&
+                    planReminderScheduler.hasNotificationPermission()
+                Pair(activePlans, shouldSchedule)
+            }.collect { (activePlans, shouldSchedule) ->
+                planReminderScheduler.syncReminders(activePlans, enabled = shouldSchedule)
+            }
         }
     }
 }

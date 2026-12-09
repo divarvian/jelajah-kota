@@ -21,8 +21,7 @@ class UserPreferencesRepositoryImpl(
         val KEY_IS_ONBOARDING_COMPLETED = booleanPreferencesKey("is_onboarding_completed")
         val KEY_LOCATION_ENABLED = booleanPreferencesKey("location_enabled")
         val KEY_DARK_MODE_ENABLED = booleanPreferencesKey("dark_mode_enabled")
-        val KEY_PUSH_NOTIFICATIONS_ENABLED = booleanPreferencesKey("push_notifications_enabled")
-        val KEY_EMAIL_NOTIFICATIONS_ENABLED = booleanPreferencesKey("email_notifications_enabled")
+        val KEY_PLAN_REMINDERS_ENABLED = booleanPreferencesKey("push_notifications_enabled")
         val KEY_REMEMBERED_EMAIL = stringPreferencesKey("remembered_email")
     }
 
@@ -51,8 +50,7 @@ class UserPreferencesRepositoryImpl(
             AppSettings(
                 locationEnabled = preferences[KEY_LOCATION_ENABLED] ?: true,
                 darkModeEnabled = preferences[KEY_DARK_MODE_ENABLED] ?: false,
-                pushNotificationsEnabled = preferences[KEY_PUSH_NOTIFICATIONS_ENABLED] ?: true,
-                emailNotificationsEnabled = preferences[KEY_EMAIL_NOTIFICATIONS_ENABLED] ?: false
+                planRemindersEnabled = preferences[KEY_PLAN_REMINDERS_ENABLED] ?: false
             )
         }
 
@@ -64,12 +62,8 @@ class UserPreferencesRepositoryImpl(
         dataStore.edit { it[KEY_DARK_MODE_ENABLED] = enabled }
     }
 
-    override suspend fun setPushNotificationsEnabled(enabled: Boolean) {
-        dataStore.edit { it[KEY_PUSH_NOTIFICATIONS_ENABLED] = enabled }
-    }
-
-    override suspend fun setEmailNotificationsEnabled(enabled: Boolean) {
-        dataStore.edit { it[KEY_EMAIL_NOTIFICATIONS_ENABLED] = enabled }
+    override suspend fun setPlanRemindersEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_PLAN_REMINDERS_ENABLED] = enabled }
     }
 
     override fun getRememberedEmail(): Flow<String?> =

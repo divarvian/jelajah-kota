@@ -2,6 +2,24 @@ package com.arvian.jelajahkota.core.domain.model
 
 import kotlin.math.roundToInt
 
+enum class ReviewSortOption(val label: String) {
+    NEWEST("Terbaru"),
+    MOST_HELPFUL("Paling Membantu"),
+    HIGHEST_RATING("Rating Tertinggi"),
+    LOWEST_RATING("Rating Terendah")
+}
+
+enum class ReviewReportReason(
+    val code: String,
+    val label: String
+) {
+    SPAM("spam", "Spam atau promosi"),
+    INAPPROPRIATE("inappropriate", "Konten tidak pantas"),
+    MISLEADING("misleading", "Informasi palsu / menyesatkan"),
+    HARASSMENT("harassment", "Ujaran kebencian / pelecehan"),
+    OTHER("other", "Alasan lainnya")
+}
+
 data class Review(
     val id: String,
     val placeId: String,
@@ -12,9 +30,18 @@ data class Review(
     val rating: Double,
     val date: String,
     val content: String,
-    val photoResIds: List<Int> = emptyList(),
-    val placeName: String = ""
-)
+    val placeName: String = "",
+    val isEdited: Boolean = false,
+    val helpfulCount: Int = 0,
+    val isHelpfulByMe: Boolean = false,
+    val isReportedByMe: Boolean = false,
+    val createdAtEpochMs: Long = 0L
+) {
+    companion object {
+        const val MIN_CONTENT_LENGTH = 5
+        const val MAX_CONTENT_LENGTH = 2000
+    }
+}
 
 /**
  * Honest review aggregates computed directly from real reviews in the database:

@@ -1,5 +1,6 @@
 package com.arvian.jelajahkota.core.data.repository
 
+import com.arvian.jelajahkota.core.domain.model.SignUpOutcome
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
 import kotlinx.coroutines.flow.Flow
@@ -9,6 +10,7 @@ class AuthRepositoryImpl(
 ) : AuthRepository {
 
     private val emailPattern = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+    private var localPassword: String? = null
 
     override suspend fun signIn(email: String, password: String): Result<User> {
         val trimmedEmail = email.trim()
@@ -41,11 +43,16 @@ class AuthRepositoryImpl(
                 avatarResId = 0
             )
         }
+        localPassword = password
         sessionStore.setUser(user)
         return Result.success(user)
     }
 
-    override suspend fun signUp(fullName: String, email: String, password: String): Result<User> {
+    override suspend fun signUp(
+        fullName: String,
+        email: String,
+        password: String
+    ): Result<SignUpOutcome> {
         val trimmedName = fullName.trim()
         val trimmedEmail = email.trim()
         if (trimmedName.isBlank() || trimmedEmail.isBlank() || password.isBlank()) {
@@ -67,8 +74,17 @@ class AuthRepositoryImpl(
             bio = "",
             avatarResId = 0
         )
+        localPassword = password
         sessionStore.setUser(user)
-        return Result.success(user)
+        return Result.success(SignUpOutcome.SignedIn(user))
+    }
+
+    override suspend fun resendVerificationEmail(email: String): Result<Unit> {
+        val trimmed = email.trim()
+        if (trimmed.isBlank() || !emailPattern.matches(trimmed)) {
+            return Result.failure(IllegalArgumentException("Masukkan alamat email yang valid."))
+        }
+        return Result.success(Unit)
     }
 
     override suspend fun sendPasswordResetEmail(email: String): Result<Unit> {
@@ -90,6 +106,36 @@ class AuthRepositoryImpl(
         if (newPassword.length < 8) {
             return Result.failure(IllegalArgumentException("Kata sandi minimal 8 karakter."))
         }
+        localPassword = newPassword
+        return Result.success(Unit)
+    }
+
+    override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> {
+        if (sessionStore.currentUser.value == null) {
+            return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        }
+        if (currentPassword.isBlank()) {
+            return Result.failure(IllegalArgumentException("Kata sandi saat ini wajib diisi."))
+        }
+        if (localPassword != null && currentPassword != localPassword) {
+            return Result.failure(IllegalArgumentException("Kata sandi saat ini salah."))
+        }
+        if (newPassword.length < 8) {
+            return Result.failure(IllegalArgumentException("Kata sandi baru minimal 8 karakter."))
+        }
+        if (currentPassword == newPassword) {
+            return Result.failure(IllegalArgumentException("Kata sandi baru harus berbeda dari kata sandi saat ini."))
+        }
+        localPassword = newPassword
+        return Result.success(Unit)
+    }
+
+    override suspend fun deleteAccount(): Result<Unit> {
+        if (sessionStore.currentUser.value == null) {
+            return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        }
+        localPassword = null
+        sessionStore.setUser(null)
         return Result.success(Unit)
     }
 

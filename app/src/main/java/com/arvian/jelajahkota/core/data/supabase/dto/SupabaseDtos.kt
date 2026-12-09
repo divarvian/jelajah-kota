@@ -16,6 +16,38 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
+// -----------------------------------------------------------------------------
+// Embedded Relation DTOs (3NF PostgREST JOIN projections)
+// -----------------------------------------------------------------------------
+
+@Serializable
+data class PublicProfileEmbedDto(
+    @SerialName("full_name") val fullName: String = "Penjelajah",
+    @SerialName("avatar_url") val avatarUrl: String? = null
+)
+
+@Serializable
+data class NamedRelationDto(
+    val name: String = ""
+)
+
+@Serializable
+data class EmbeddedPlacePhotoDto(
+    @SerialName("image_url") val imageUrl: String,
+    @SerialName("sort_order") val sortOrder: Int = 0
+)
+
+@Serializable
+data class PlaceSummaryEmbedDto(
+    val name: String = "",
+    val location: String = "",
+    @SerialName("image_url") val imageUrl: String? = null
+)
+
+// -----------------------------------------------------------------------------
+// Profiles
+// -----------------------------------------------------------------------------
+
 @Serializable
 data class ProfileDto(
     val id: String,
@@ -26,8 +58,31 @@ data class ProfileDto(
     val bio: String = "",
     @SerialName("birth_date") val birthDate: String? = null,
     val gender: String? = null,
-    @SerialName("avatar_url") val avatarUrl: String? = null
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("avatar_storage_path") val avatarStoragePath: String? = null
 )
+
+/** Column-safe update payload (never sends protected `email` or `id` column). */
+@Serializable
+data class ProfileUpdateDto(
+    @SerialName("full_name") val fullName: String,
+    val phone: String,
+    val city: String,
+    val bio: String,
+    @SerialName("birth_date") val birthDate: String? = null,
+    val gender: String? = null
+)
+
+/** Column-safe avatar update/removal payload (explicit nulls clear avatar cleanly). */
+@Serializable
+data class ProfileAvatarUpdateDto(
+    @SerialName("avatar_url") val avatarUrl: String?,
+    @SerialName("avatar_storage_path") val avatarStoragePath: String?
+)
+
+// -----------------------------------------------------------------------------
+// Places Directory (3NF: city & category resolved via FK join)
+// -----------------------------------------------------------------------------
 
 @Serializable
 data class CityDto(
@@ -52,8 +107,9 @@ data class PlaceDto(
     @SerialName("category_id") val categoryId: String = "",
     val name: String,
     val location: String,
-    @SerialName("city_name") val cityName: String = "Kota Malang",
-    @SerialName("category_name") val categoryName: String = "",
+    val city: NamedRelationDto? = null,
+    val category: NamedRelationDto? = null,
+    @SerialName("place_photos") val placePhotos: List<EmbeddedPlacePhotoDto> = emptyList(),
     val description: String = "",
     val duration: String = "1-2 Jam",
     @SerialName("min_duration_minutes") val minDurationMinutes: Int? = null,
@@ -70,32 +126,28 @@ data class PlaceDto(
     @SerialName("is_popular") val isPopular: Boolean = false
 )
 
-@Serializable
-data class PlacePhotoDto(
-    val id: String,
-    @SerialName("place_id") val placeId: String,
-    @SerialName("image_url") val imageUrl: String,
-    @SerialName("sort_order") val sortOrder: Int = 0
-)
+// -----------------------------------------------------------------------------
+// Reviews, Helpful Votes & Moderation Reports (3NF: author via public_profiles)
+// -----------------------------------------------------------------------------
 
 @Serializable
 data class ReviewDto(
     val id: String,
     @SerialName("place_id") val placeId: String,
     @SerialName("user_id") val userId: String,
-    @SerialName("author_name") val authorName: String = "Penjelajah",
-    @SerialName("author_avatar_url") val authorAvatarUrl: String? = null,
     val rating: Double,
     val content: String,
-    @SerialName("created_at") val createdAt: String? = null
+    @SerialName("helpful_count") val helpfulCount: Int = 0,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+    val author: PublicProfileEmbedDto? = null,
+    val place: NamedRelationDto? = null
 )
 
 @Serializable
 data class ReviewInsertDto(
     @SerialName("place_id") val placeId: String,
     @SerialName("user_id") val userId: String,
-    @SerialName("author_name") val authorName: String,
-    @SerialName("author_avatar_url") val authorAvatarUrl: String? = null,
     val rating: Double,
     val content: String
 )
@@ -105,6 +157,29 @@ data class ReviewUpdateDto(
     val rating: Double,
     val content: String
 )
+
+@Serializable
+data class ReviewHelpfulVoteDto(
+    @SerialName("review_id") val reviewId: String,
+    @SerialName("user_id") val userId: String
+)
+
+@Serializable
+data class ReviewReportInsertDto(
+    @SerialName("review_id") val reviewId: String,
+    @SerialName("reporter_id") val reporterId: String,
+    val reason: String,
+    val details: String = ""
+)
+
+@Serializable
+data class ReviewReportSummaryDto(
+    @SerialName("review_id") val reviewId: String
+)
+
+// -----------------------------------------------------------------------------
+// Favorites & Visit Plans (3NF: visit_plans joins places live)
+// -----------------------------------------------------------------------------
 
 @Serializable
 data class FavoriteDto(
@@ -117,21 +192,18 @@ data class VisitPlanDto(
     val id: String,
     @SerialName("user_id") val userId: String,
     @SerialName("place_id") val placeId: String,
-    @SerialName("place_name") val placeName: String,
-    @SerialName("place_location") val placeLocation: String = "",
     @SerialName("start_date") val startDate: String,
     @SerialName("end_date") val endDate: String,
     @SerialName("visitor_count") val visitorCount: Int = 1,
     val notes: String = "",
-    @SerialName("created_at") val createdAt: String? = null
+    @SerialName("created_at") val createdAt: String? = null,
+    val place: PlaceSummaryEmbedDto? = null
 )
 
 @Serializable
 data class VisitPlanInsertDto(
     @SerialName("user_id") val userId: String,
     @SerialName("place_id") val placeId: String,
-    @SerialName("place_name") val placeName: String,
-    @SerialName("place_location") val placeLocation: String,
     @SerialName("start_date") val startDate: String,
     @SerialName("end_date") val endDate: String,
     @SerialName("visitor_count") val visitorCount: Int,
@@ -139,24 +211,36 @@ data class VisitPlanInsertDto(
 )
 
 @Serializable
+data class VisitPlanUpdateDto(
+    @SerialName("start_date") val startDate: String,
+    @SerialName("end_date") val endDate: String,
+    @SerialName("visitor_count") val visitorCount: Int,
+    val notes: String
+)
+
+// -----------------------------------------------------------------------------
+// Visitor Photo Gallery (3NF: author via public_profiles + caption update)
+// -----------------------------------------------------------------------------
+
+@Serializable
 data class VisitorPhotoDto(
     val id: String,
     @SerialName("place_id") val placeId: String,
     @SerialName("user_id") val userId: String,
-    @SerialName("uploader_name") val uploaderName: String = "Penjelajah",
     @SerialName("storage_path") val storagePath: String,
     @SerialName("image_url") val imageUrl: String,
     val caption: String = "",
     @SerialName("mime_type") val mimeType: String = "image/jpeg",
     @SerialName("file_size_bytes") val fileSizeBytes: Int = 0,
-    @SerialName("created_at") val createdAt: String? = null
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+    val author: PublicProfileEmbedDto? = null
 )
 
 @Serializable
 data class VisitorPhotoInsertDto(
     @SerialName("place_id") val placeId: String,
     @SerialName("user_id") val userId: String,
-    @SerialName("uploader_name") val uploaderName: String,
     @SerialName("storage_path") val storagePath: String,
     @SerialName("image_url") val imageUrl: String,
     val caption: String,
@@ -164,7 +248,18 @@ data class VisitorPhotoInsertDto(
     @SerialName("file_size_bytes") val fileSizeBytes: Int
 )
 
+@Serializable
+data class VisitorPhotoCaptionUpdateDto(
+    val caption: String
+)
+
+// -----------------------------------------------------------------------------
+// Mappers
+// -----------------------------------------------------------------------------
+
 object SupabaseMappers {
+
+    private const val EDITED_THRESHOLD_MS = 2_000L
 
     fun fallbackDrawableForCity(cityId: String): Int = when (cityId.lowercase()) {
         "malang" -> R.drawable.img_destination_kayutangan
@@ -214,6 +309,15 @@ object SupabaseMappers {
         else -> listOf(fallbackDrawableForPlace(placeId))
     }
 
+    fun fallbackCityName(cityId: String): String = when (cityId.lowercase()) {
+        "malang" -> "Kota Malang"
+        "batu" -> "Kota Batu"
+        "kab_malang" -> "Kab. Malang"
+        "jogja" -> "Yogyakarta"
+        "semarang" -> "Semarang"
+        else -> "Kota Malang"
+    }
+
     fun ProfileDto.toDomain(): User = User(
         id = id,
         fullName = fullName.ifBlank { email.substringBefore("@").ifBlank { "Penjelajah" } },
@@ -223,7 +327,8 @@ object SupabaseMappers {
         bio = bio,
         birthDate = birthDate.orEmpty(),
         gender = gender.orEmpty(),
-        avatarUrl = avatarUrl,
+        avatarUrl = avatarUrl?.takeIf { it.isNotBlank() },
+        avatarStoragePath = avatarStoragePath?.takeIf { it.isNotBlank() },
         avatarResId = 0
     )
 
@@ -241,45 +346,80 @@ object SupabaseMappers {
         iconUrl = iconUrl
     )
 
-    fun PlaceDto.toDomain(photoUrls: List<String> = emptyList()): Place = Place(
-        id = id,
-        name = name,
-        location = location,
-        city = cityName.ifBlank { "Kota Malang" },
-        rating = rating,
-        reviewCount = reviewCount,
-        imageResId = fallbackDrawableForPlace(id),
-        imageUrl = imageUrl,
-        galleryImageResIds = if (photoUrls.isNotEmpty()) emptyList() else fallbackGalleryForPlace(id),
-        galleryImageUrls = photoUrls,
-        description = description,
-        duration = Place.formatDurationRange(minDurationMinutes, maxDurationMinutes, duration),
-        minDurationMinutes = minDurationMinutes,
-        maxDurationMinutes = maxDurationMinutes,
-        ticketPrice = ticketPrice,
-        ticketPriceAmount = ticketPriceAmount,
-        openingHours = openingHours,
-        operationalDays = operationalDays,
-        latitude = latitude,
-        longitude = longitude,
-        isPopular = isPopular,
-        category = categoryName
-    )
+    fun PlaceDto.toDomain(
+        cityNameById: Map<String, String> = emptyMap(),
+        categoryNameById: Map<String, String> = emptyMap()
+    ): Place {
+        val sortedPhotoUrls = placePhotos
+            .sortedBy { it.sortOrder }
+            .map { it.imageUrl }
+            .filter { it.isNotBlank() }
 
-    fun ReviewDto.toDomain(placeName: String = ""): Review = Review(
-        id = id,
-        placeId = placeId,
-        userId = userId,
-        authorName = authorName.ifBlank { "Penjelajah" },
-        authorAvatarUrl = authorAvatarUrl,
-        authorAvatarResId = 0,
-        rating = rating,
-        date = formatTimestampLabel(createdAt),
-        content = content,
-        placeName = placeName
-    )
+        val resolvedCity = city?.name?.takeIf { it.isNotBlank() }
+            ?: cityNameById[cityId]?.takeIf { it.isNotBlank() }
+            ?: fallbackCityName(cityId)
 
-    fun VisitPlanDto.toDomain(placeImageUrl: String? = null): VisitPlan {
+        val resolvedCategory = category?.name?.takeIf { it.isNotBlank() }
+            ?: categoryNameById[categoryId].orEmpty()
+
+        return Place(
+            id = id,
+            name = name,
+            location = location,
+            city = resolvedCity,
+            rating = rating,
+            reviewCount = reviewCount,
+            imageResId = fallbackDrawableForPlace(id),
+            imageUrl = imageUrl,
+            galleryImageResIds = if (sortedPhotoUrls.isNotEmpty()) emptyList() else fallbackGalleryForPlace(id),
+            galleryImageUrls = sortedPhotoUrls,
+            description = description,
+            duration = Place.formatDurationRange(minDurationMinutes, maxDurationMinutes, duration),
+            minDurationMinutes = minDurationMinutes,
+            maxDurationMinutes = maxDurationMinutes,
+            ticketPrice = ticketPrice,
+            ticketPriceAmount = ticketPriceAmount,
+            openingHours = openingHours,
+            operationalDays = operationalDays,
+            latitude = latitude,
+            longitude = longitude,
+            isPopular = isPopular,
+            category = resolvedCategory
+        )
+    }
+
+    fun ReviewDto.toDomain(
+        fallbackPlaceName: String = "",
+        isHelpfulByMe: Boolean = false,
+        isReportedByMe: Boolean = false
+    ): Review {
+        val resolvedPlaceName = place?.name?.takeIf { it.isNotBlank() } ?: fallbackPlaceName
+        val createdEpoch = parseIsoEpochMs(createdAt)
+        val edited = isTimestampEdited(createdAt, updatedAt)
+        return Review(
+            id = id,
+            placeId = placeId,
+            userId = userId,
+            authorName = author?.fullName?.takeIf { it.isNotBlank() } ?: "Penjelajah",
+            authorAvatarUrl = author?.avatarUrl?.takeIf { it.isNotBlank() },
+            authorAvatarResId = 0,
+            rating = rating,
+            date = formatTimestampLabel(createdAt),
+            content = content,
+            placeName = resolvedPlaceName,
+            isEdited = edited,
+            helpfulCount = helpfulCount.coerceAtLeast(0),
+            isHelpfulByMe = isHelpfulByMe,
+            isReportedByMe = isReportedByMe,
+            createdAtEpochMs = createdEpoch
+        )
+    }
+
+    fun VisitPlanDto.toDomain(
+        fallbackPlaceName: String = "Destinasi Wisata",
+        fallbackPlaceLocation: String = "",
+        fallbackImageUrl: String? = null
+    ): VisitPlan {
         val parsedStart = runCatching { LocalDate.parse(startDate) }.getOrElse { LocalDate.now() }
         val parsedEnd = runCatching { LocalDate.parse(endDate) }.getOrElse { parsedStart }
         val duration = (ChronoUnit.DAYS.between(parsedStart, parsedEnd).toInt() + 1).coerceAtLeast(1)
@@ -288,17 +428,18 @@ object SupabaseMappers {
         return VisitPlan(
             id = id,
             placeId = placeId,
-            placeName = placeName,
-            placeLocation = placeLocation,
+            placeName = place?.name?.takeIf { it.isNotBlank() } ?: fallbackPlaceName,
+            placeLocation = place?.location?.takeIf { it.isNotBlank() } ?: fallbackPlaceLocation,
             imageResId = fallbackDrawableForPlace(placeId),
-            imageUrl = placeImageUrl,
+            imageUrl = place?.imageUrl?.takeIf { it.isNotBlank() } ?: fallbackImageUrl,
             startDate = formattedStart,
             endDate = formattedEnd,
             durationDays = duration,
             visitorCount = visitorCount,
             notes = notes,
             startEpochDay = parsedStart.toEpochDay(),
-            endEpochDay = parsedEnd.toEpochDay()
+            endEpochDay = parsedEnd.toEpochDay(),
+            createdAt = parseIsoEpochMs(createdAt)
         )
     }
 
@@ -306,13 +447,35 @@ object SupabaseMappers {
         id = id,
         placeId = placeId,
         userId = userId,
-        uploaderName = uploaderName.ifBlank { "Penjelajah" },
+        uploaderName = author?.fullName?.takeIf { it.isNotBlank() } ?: "Penjelajah",
+        uploaderAvatarUrl = author?.avatarUrl?.takeIf { it.isNotBlank() },
         storagePath = storagePath,
         imageUrl = imageUrl,
         fallbackResId = fallbackDrawableForPlace(placeId),
         caption = caption,
-        createdAtLabel = formatTimestampLabel(createdAt)
+        createdAtLabel = formatTimestampLabel(createdAt),
+        isEdited = isTimestampEdited(createdAt, updatedAt)
     )
+
+    fun extractStoragePathFromPublicUrl(publicUrl: String?, bucketName: String): String? {
+        if (publicUrl.isNullOrBlank()) return null
+        val marker = "/storage/v1/object/public/$bucketName/"
+        val idx = publicUrl.indexOf(marker)
+        if (idx < 0) return null
+        return publicUrl.substring(idx + marker.length).substringBefore('?').takeIf { it.isNotBlank() }
+    }
+
+    fun isTimestampEdited(createdAt: String?, updatedAt: String?): Boolean {
+        if (createdAt.isNullOrBlank() || updatedAt.isNullOrBlank()) return false
+        val created = parseIsoEpochMs(createdAt)
+        val updated = parseIsoEpochMs(updatedAt)
+        return created > 0L && updated - created > EDITED_THRESHOLD_MS
+    }
+
+    fun parseIsoEpochMs(isoString: String?): Long {
+        if (isoString.isNullOrBlank()) return 0L
+        return runCatching { Instant.parse(isoString).toEpochMilli() }.getOrDefault(0L)
+    }
 
     fun formatTimestampLabel(isoString: String?): String {
         if (isoString.isNullOrBlank()) return "Baru saja"
@@ -320,8 +483,6 @@ object SupabaseMappers {
             val instant = Instant.parse(isoString)
             val date = instant.atZone(ZoneId.systemDefault()).toLocalDate()
             IndonesianDateFormatter.dayMonthYear(date)
-        }.getOrElse {
-            isoString.take(10)
-        }
+        }.getOrElse { "Baru saja" }
     }
 }
