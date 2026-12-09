@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -47,17 +48,20 @@ import com.arvian.jelajahkota.core.designsystem.theme.SplashGradientTop
 import com.arvian.jelajahkota.core.designsystem.theme.White
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
 fun SplashScreen(
     onSplashFinished: () -> Unit,
     modifier: Modifier = Modifier,
+    isReadyToProceed: Boolean = true,
     splashDelayMillis: Long = 700L
 ) {
     val alphaAnim = remember { Animatable(0f) }
     val scaleAnim = remember { Animatable(0.92f) }
     val currentOnSplashFinished by rememberUpdatedState(onSplashFinished)
+    val currentIsReady by rememberUpdatedState(isReadyToProceed)
     val view = LocalView.current
 
     // Force white status-bar icons on top of the dark blue splash scrim.
@@ -91,6 +95,7 @@ fun SplashScreen(
             }
         }
         delay(splashDelayMillis)
+        snapshotFlow { currentIsReady }.first { it }
         currentOnSplashFinished()
     }
 

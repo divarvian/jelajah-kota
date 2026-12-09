@@ -16,7 +16,7 @@ class OnboardingScreenTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun onboardingScreen_displaysFirstSlideAndActions() {
+    fun onboardingScreen_stepsThroughNextAndShowsAuthButtonsOnlyOnFinalSlide() {
         var skipClicked = false
         var signInClicked = false
         var signUpClicked = false
@@ -31,27 +31,36 @@ class OnboardingScreenTest {
             }
         }
 
-        // Verify Node 52:702 text elements are displayed
+        // Slide 1: shows Lewati + Selanjutnya; Masuk & Daftar Akun are hidden until the final slide
         composeTestRule.onNodeWithText("Lewati").assertIsDisplayed()
         composeTestRule.onNodeWithText("Jelajahi Destinasi Sudut").assertIsDisplayed()
         composeTestRule.onNodeWithText("Kotamu!").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Temukan ratusan destinasi wisata menarik di sudut kotamu!").assertIsDisplayed()
-
-        // Verify indicator semantics
         composeTestRule.onNodeWithContentDescription("Halaman 1 dari 3").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Selanjutnya").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Masuk").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Daftar Akun").assertDoesNotExist()
 
-        // Verify CTAs
-        composeTestRule.onNodeWithText("Masuk").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Daftar Akun").assertIsDisplayed()
-
-        // Test clicks
+        // Skip action invokes onSkipClick (routes to Sign-In)
         composeTestRule.onNodeWithText("Lewati").performClick()
         assertTrue(skipClicked)
 
-        composeTestRule.onNodeWithText("Masuk").performClick()
+        // Step through Slide 1 -> Slide 2 -> Slide 3 via Selanjutnya
+        composeTestRule.onNodeWithText("Selanjutnya").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Halaman 2 dari 3").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Selanjutnya").assertIsDisplayed()
+
+        composeTestRule.onNodeWithText("Selanjutnya").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Halaman 3 dari 3").assertIsDisplayed()
+
+        // Final slide reveals Masuk & Daftar Akun and hides Selanjutnya & Lewati
+        composeTestRule.onNodeWithText("Selanjutnya").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Lewati").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Masuk").assertIsDisplayed().performClick()
         assertTrue(signInClicked)
 
-        composeTestRule.onNodeWithText("Daftar Akun").performClick()
+        composeTestRule.onNodeWithText("Daftar Akun").assertIsDisplayed().performClick()
         assertTrue(signUpClicked)
     }
 }

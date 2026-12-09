@@ -15,7 +15,6 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -87,15 +86,15 @@ class OnboardingViewModelTest {
     }
 
     @Test
-    fun onSkipClicked_persistsCompletionAndEmitsNavigateToMain() = runTest {
+    fun onSkipClicked_emitsNavigateToSignInWithoutPrematureCompletion() = runTest {
         viewModel.onSkipClicked()
         advanceUntilIdle()
 
-        assertTrue(viewModel.uiState.value.isOnboardingCompleted)
-        assertTrue(fakeRepository.isOnboardingCompleted().first())
+        assertFalse(viewModel.uiState.value.isOnboardingCompleted)
+        assertFalse(fakeRepository.isOnboardingCompleted().first())
 
         val event = viewModel.navigationEvents.first()
-        assertEquals(OnboardingNavigationEvent.NavigateToMain, event)
+        assertEquals(OnboardingNavigationEvent.NavigateToSignIn, event)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.arvian.jelajahkota.navigation
 
+import androidx.compose.runtime.State
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
@@ -11,15 +12,14 @@ import com.arvian.jelajahkota.feature.onboarding.SplashScreen
 
 internal fun NavGraphBuilder.onboardingNavGraph(
     navController: NavController,
-    container: AppContainer
+    container: AppContainer,
+    splashReadyState: State<Boolean>,
+    onSplashFinishedState: State<() -> Unit>
 ) {
     composable<SplashDestination> {
         SplashScreen(
-            onSplashFinished = {
-                navController.navigate(OnboardingDestination) {
-                    popUpTo(SplashDestination) { inclusive = true }
-                }
-            }
+            isReadyToProceed = splashReadyState.value,
+            onSplashFinished = { onSplashFinishedState.value() }
         )
     }
 

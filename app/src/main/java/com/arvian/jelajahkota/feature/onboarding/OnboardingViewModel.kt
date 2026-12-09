@@ -26,11 +26,14 @@ class OnboardingViewModel(
         _uiState.update { it.copy(currentPage = newPage) }
     }
 
+    /**
+     * Skipping onboarding takes the user straight to the Sign-In gate (where they can sign in,
+     * register, or continue as Guest). Onboarding stays incomplete until they authenticate or
+     * explicitly choose Guest mode.
+     */
     fun onSkipClicked() {
         viewModelScope.launch {
-            preferencesRepository.setOnboardingCompleted(true)
-            _uiState.update { it.copy(isOnboardingCompleted = true) }
-            _navigationEvents.send(OnboardingNavigationEvent.NavigateToMain)
+            _navigationEvents.send(OnboardingNavigationEvent.NavigateToSignIn)
         }
     }
 

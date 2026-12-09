@@ -1,5 +1,10 @@
 package com.arvian.jelajahkota.feature.onboarding
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,7 +38,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import com.arvian.jelajahkota.R
 import com.arvian.jelajahkota.core.designsystem.component.DestinationCollage
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaOutlinedButton
@@ -42,6 +47,7 @@ import com.arvian.jelajahkota.core.designsystem.component.PageIndicatorBars
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
+import kotlinx.coroutines.launch
 
 data class OnboardingSlideData(
     val titlePrefix: String,
@@ -64,7 +70,7 @@ val OnboardingSlides = listOf(
     OnboardingSlideData(
         titlePrefix = "Rencanakan",
         highlightedWord = "Kunjunganmu",
-        description = "Catat dan jadwalkan kunjunganmu ke tempat-tempat impian agar petualanganmu lebih teratur",
+        description = "Catat dan jadwalkan kunjunganmu ke tempat-tempat favorit agar perjalanan lebih teratur",
         topLeftDrawable = R.drawable.img_destination_bromo,
         topRightDrawable = R.drawable.img_destination_waterfall,
         bottomWideDrawable = R.drawable.img_destination_cafe
@@ -72,7 +78,7 @@ val OnboardingSlides = listOf(
     OnboardingSlideData(
         titlePrefix = "Bagikan",
         highlightedWord = "Pengalamanmu",
-        description = "Berikan ulasan, rating, dan unggah foto terbaikmu untuk membantu sesama penjelajah kota",
+        description = "Berikan ulasan, rating, dan unggah foto terbaikmu untuk membantu penjelajah lainnya",
         topLeftDrawable = R.drawable.img_destination_culinary,
         topRightDrawable = R.drawable.img_destination_night_view,
         bottomWideDrawable = R.drawable.img_destination_photo
@@ -90,6 +96,7 @@ fun OnboardingScreen(
     val pagerState = rememberPagerState(pageCount = { OnboardingSlides.size })
     val coroutineScope = rememberCoroutineScope()
     val colorScheme = MaterialTheme.colorScheme
+    val isLastPage = pagerState.currentPage == OnboardingSlides.lastIndex
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect { page ->
@@ -104,25 +111,32 @@ fun OnboardingScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        // Constant minimum height prevents slide collage from jumping when "Lewati" hides on last page.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
             val skipCd = stringResource(R.string.onboarding_skip_cd)
-            TextButton(
-                onClick = onSkipClick,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .semantics { contentDescription = skipCd }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isLastPage,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier.align(Alignment.CenterEnd)
             ) {
-                Text(
-                    text = stringResource(R.string.onboarding_skip),
-                    fontFamily = JosefinSans,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 16.sp,
-                    color = colorScheme.onBackground
-                )
+                TextButton(
+                    onClick = onSkipClick,
+                    modifier = Modifier.semantics { contentDescription = skipCd }
+                ) {
+                    Text(
+                        text = stringResource(R.string.onboarding_skip),
+                        fontFamily = JosefinSans,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 16.sp,
+                        color = colorScheme.onBackground
+                    )
+                }
             }
         }
 
@@ -147,20 +161,51 @@ fun OnboardingScreen(
                 onPageSelected = { page ->
                     coroutineScope.launch { pagerState.animateScrollToPage(page) }
                 },
-                modifier = Modifier.padding(bottom = 12.dp)
+                modifier = Modifier.padding(bottom = 14.dp)
             )
 
-            JelajahKotaPrimaryButton(
-                text = stringResource(R.string.onboarding_sign_in),
-                onClick = onSignInClick
-            )
+            // Fixed-height CTA slot keeps pager content vertically steady between "Selanjutnya" and auth buttons.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(116.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedContent(
+                    targetState = isLastPage,
+                    transitionSpec = {
+                        fadeIn(tween(200)) togetherWith fadeOut(tween(160))
+                    },
+                    label = "OnboardingBottomCta"
+                ) { onFinalSlide ->
+                    if (!onFinalSlide) {
+                        JelajahKotaPrimaryButton(
+                            text = stringResource(R.string.onboarding_next),
+                            onClick = {
+                                val nextPage = (pagerState.currentPage + 1).coerceAtMost(OnboardingSlides.lastIndex)
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(nextPage)
+                                }
+                            }
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            JelajahKotaPrimaryButton(
+                                text = stringResource(R.string.onboarding_sign_in),
+                                onClick = onSignInClick
+                            )
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            JelajahKotaOutlinedButton(
-                text = stringResource(R.string.onboarding_sign_up),
-                onClick = onSignUpClick
-            )
+                            JelajahKotaOutlinedButton(
+                                text = stringResource(R.string.onboarding_sign_up),
+                                onClick = onSignUpClick
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,28 +57,23 @@ fun JelajahKotaAppRoot(
         .isAuthInitialized()
         .collectAsStateWithLifecycle(initialValue = false)
 
-    // Safety cap so an offline / slow session restore never holds the OS splash screen > 1.8s
+    // Release Android 12+ OS splash immediately so the JelajahKota animated SplashScreen
+    // always appears on every cold launch (whether new install, guest, or logged-in user).
+    LaunchedEffect(Unit) {
+        onBootstrapReady()
+    }
+
+    // Safety cap so an offline / slow session restore never holds the in-app SplashScreen > 1.8s.
     var authBootstrapTimedOut by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(1800L)
         authBootstrapTimedOut = true
     }
 
-    var initialStartDestination by remember { mutableStateOf<Any?>(null) }
-    LaunchedEffect(isOnboardingCompleted, isAuthInitialized, authBootstrapTimedOut) {
-        val onboardingDone = isOnboardingCompleted ?: return@LaunchedEffect
-        val authReady = !onboardingDone || isAuthInitialized || authBootstrapTimedOut
-        if (initialStartDestination == null && authReady) {
-            initialStartDestination = if (onboardingDone) {
-                MainShellDestination
-            } else {
-                SplashDestination
-            }
-            onBootstrapReady()
-        }
-    }
-
-    val startDestination = initialStartDestination ?: return
+    val isSplashBootstrapReady = isOnboardingCompleted != null && (
+        isOnboardingCompleted == false || isAuthInitialized || authBootstrapTimedOut
+    )
+    val splashReadyState = rememberUpdatedState(isSplashBootstrapReady)
 
     JelajahKotaTheme(darkTheme = appSettings.darkModeEnabled) {
         val colorScheme = MaterialTheme.colorScheme
@@ -85,13 +81,35 @@ fun JelajahKotaAppRoot(
         val coroutineScope = rememberCoroutineScope()
         val snackbarHostState = remember { SnackbarHostState() }
 
+        val onSplashFinishedState = rememberUpdatedState<() -> Unit> {
+            val shouldEnterMain = isOnboardingCompleted == true ||
+                container.authRepository.currentUserSnapshot() != null ||
+                deepLinkTab != null
+            if (shouldEnterMain) {
+                deepLinkTab?.let { target ->
+                    container.mainShellCoordinator.selectTab(target)
+                    onDeepLinkConsumed()
+                }
+                navController.safeNavigate(MainShellDestination) {
+                    popUpTo(SplashDestination) { inclusive = true }
+                }
+            } else {
+                navController.safeNavigate(OnboardingDestination) {
+                    popUpTo(SplashDestination) { inclusive = true }
+                }
+            }
+        }
+
         LaunchedEffect(deepLinkTab) {
             val target = deepLinkTab ?: return@LaunchedEffect
-            navController.navigateToMainTab(
-                coordinator = container.mainShellCoordinator,
-                tab = target
-            )
-            onDeepLinkConsumed()
+            val onSplash = navController.currentDestination?.hasRoute<SplashDestination>() == true
+            if (!onSplash) {
+                navController.navigateToMainTab(
+                    coordinator = container.mainShellCoordinator,
+                    tab = target
+                )
+                onDeepLinkConsumed()
+            }
         }
 
         val showSnackbar: (AppSnackbarRequest) -> Unit = remember(coroutineScope, snackbarHostState) {
@@ -124,7 +142,7 @@ fun JelajahKotaAppRoot(
         ) {
             NavHost(
                 navController = navController,
-                startDestination = startDestination,
+                startDestination = SplashDestination,
                 modifier = Modifier.fillMaxSize(),
                 sizeTransform = { null },
                 enterTransition = {
@@ -190,7 +208,9 @@ fun JelajahKotaAppRoot(
             ) {
                 onboardingNavGraph(
                     navController = navController,
-                    container = container
+                    container = container,
+                    splashReadyState = splashReadyState,
+                    onSplashFinishedState = onSplashFinishedState
                 )
                 authNavGraph(
                     navController = navController,
