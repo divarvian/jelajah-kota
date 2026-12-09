@@ -1,5 +1,7 @@
 package com.arvian.jelajahkota.feature.profile
 
+import com.arvian.jelajahkota.core.common.location.NoOpLocationProvider
+import com.arvian.jelajahkota.core.common.location.UserCoordinates
 import com.arvian.jelajahkota.core.domain.model.AppSettings
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.Review
@@ -183,6 +185,51 @@ class ProfileViewModelTest {
         testDispatcher.scheduler.advanceUntilIdle()
         assertTrue(viewModel.uiState.value.accountDeleted)
         assertTrue(fakeAuthRepo.deleteCalled)
+    }
+
+    @Test
+    fun `detectedCityName respects locationEnabled gate and applyDetectedCityToDraft only updates draft`() = runTest {
+        val locationProvider = NoOpLocationProvider(
+            initialLocation = UserCoordinates(-7.9839, 112.6214),
+            initialCityName = "Kota Malang"
+        )
+        val vm = ProfileViewModel(
+            profileRepository = FakeProfileRepo(),
+            authRepository = fakeAuthRepo,
+            preferencesRepository = fakePreferencesRepository,
+            favoritesRepository = FakeFavoritesRepo(),
+            plansRepository = FakePlansRepo(),
+            reviewsRepository = FakeReviewsRepo(),
+            locationProvider = locationProvider
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Privacy gate: disabled by default so detectedCityName is hidden
+        assertNull(vm.uiState.value.detectedCityName)
+
+        // Enabling location exposes detectedCityName without touching saved user.city
+        vm.toggleLocation(true)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Kota Malang", vm.uiState.value.detectedCityName)
+        assertEquals("", vm.uiState.value.user?.city)
+        assertEquals("", vm.uiState.value.draftCity)
+
+        // Explicit opt-in fills only draftCity until saved
+        vm.applyDetectedCityToDraft()
+        assertEquals("Kota Malang", vm.uiState.value.draftCity)
+        assertEquals("", vm.uiState.value.user?.city)
+    }
+
+    @Test
+    fun `single-line profile draft fields strip line breaks consistently`() {
+        viewModel.onFullNameChange("Arvian\nDiva")
+        viewModel.onCityChange("Kota\r\nMalang")
+        viewModel.onPhoneChange("0812\n3456-7890")
+
+        val state = viewModel.uiState.value
+        assertEquals("Arvian Diva", state.draftFullName)
+        assertEquals("Kota Malang", state.draftCity)
+        assertEquals("08123456-7890", state.draftPhone)
     }
 
     private class FakeProfileRepo : ProfileRepository {

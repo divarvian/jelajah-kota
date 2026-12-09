@@ -40,6 +40,8 @@ data class ProfileUiState(
     val validationErrorTick: Int = 0,
     val settings: AppSettings = AppSettings(),
     val hasLocationPermission: Boolean = true,
+    val isDeviceLocationEnabled: Boolean = true,
+    val detectedCityName: String? = null,
     val hasNotificationPermission: Boolean = true,
     val favoritesCount: Int = 0,
     val plansCount: Int = 0,
@@ -103,6 +105,12 @@ class ProfileViewModel(
             draftGender = UserGender.fromRaw(initialUser?.gender)?.code.orEmpty(),
             settings = initialSettings,
             hasLocationPermission = locationProvider.hasLocationPermission(),
+            isDeviceLocationEnabled = locationProvider.isDeviceLocationEnabled(),
+            detectedCityName = if (initialSettings.locationEnabled && locationProvider.hasLocationPermission()) {
+                locationProvider.detectedCityName.value
+            } else {
+                null
+            },
             hasNotificationPermission = planReminderScheduler.hasNotificationPermission()
         )
     )
@@ -116,48 +124,67 @@ class ProfileViewModel(
 
     private fun observeState() {
         viewModelScope.launch {
-            combine(
-                profileRepository.getProfile(),
-                preferencesRepository.observeAppSettings(),
-                favoritesRepository.getFavoritePlaceIds(),
-                plansRepository.getPlans(),
-                reviewsRepository.getAllReviews()
-            ) { user, settings, favoriteIds, plans, reviews ->
-                val userReviewsCount = if (user != null) {
-                    reviews.count { it.userId == user.id }
-                } else {
-                    0
-                }
-                ProfileSnapshot(
-                    user = user,
-                    settings = settings,
-                    favoritesCount = if (user != null) favoriteIds.size else 0,
-                    plansCount = if (user != null) plans.size else 0,
-                    reviewsCount = userReviewsCount
-                )
-            }.collect { snapshot ->
-                _uiState.update { current ->
-                    val shouldSeed = !hasSeededDraft || current.user?.id != snapshot.user?.id
-                    if (snapshot.user != null && shouldSeed) {
-                        hasSeededDraft = true
+            launch {
+                combine(
+                    profileRepository.getProfile(),
+                    preferencesRepository.observeAppSettings(),
+                    favoritesRepository.getFavoritePlaceIds(),
+                    plansRepository.getPlans(),
+                    reviewsRepository.getAllReviews()
+                ) { user, settings, favoriteIds, plans, reviews ->
+                    val userReviewsCount = if (user != null) {
+                        reviews.count { it.userId == user.id }
+                    } else {
+                        0
                     }
-                    if (snapshot.user == null) {
-                        hasSeededDraft = false
-                    }
-                    val normalizedGender = UserGender.fromRaw(snapshot.user?.gender)?.code.orEmpty()
-                    current.copy(
-                        user = snapshot.user,
-                        draftFullName = if (shouldSeed) snapshot.user?.fullName.orEmpty() else current.draftFullName,
-                        draftPhone = if (shouldSeed) snapshot.user?.phone.orEmpty() else current.draftPhone,
-                        draftCity = if (shouldSeed) snapshot.user?.city.orEmpty() else current.draftCity,
-                        draftBio = if (shouldSeed) snapshot.user?.bio.orEmpty() else current.draftBio,
-                        draftBirthDate = if (shouldSeed) snapshot.user?.birthDate.orEmpty() else current.draftBirthDate,
-                        draftGender = if (shouldSeed) normalizedGender else current.draftGender,
-                        settings = snapshot.settings,
-                        favoritesCount = snapshot.favoritesCount,
-                        plansCount = snapshot.plansCount,
-                        reviewsCount = snapshot.reviewsCount
+                    ProfileSnapshot(
+                        user = user,
+                        settings = settings,
+                        favoritesCount = if (user != null) favoriteIds.size else 0,
+                        plansCount = if (user != null) plans.size else 0,
+                        reviewsCount = userReviewsCount
                     )
+                }.collect { snapshot ->
+                    val locGranted = locationProvider.hasLocationPermission()
+                    _uiState.update { current ->
+                        val shouldSeed = !hasSeededDraft || current.user?.id != snapshot.user?.id
+                        if (snapshot.user != null && shouldSeed) {
+                            hasSeededDraft = true
+                        }
+                        if (snapshot.user == null) {
+                            hasSeededDraft = false
+                        }
+                        val normalizedGender = UserGender.fromRaw(snapshot.user?.gender)?.code.orEmpty()
+                        current.copy(
+                            user = snapshot.user,
+                            draftFullName = if (shouldSeed) snapshot.user?.fullName.orEmpty() else current.draftFullName,
+                            draftPhone = if (shouldSeed) snapshot.user?.phone.orEmpty() else current.draftPhone,
+                            draftCity = if (shouldSeed) snapshot.user?.city.orEmpty() else current.draftCity,
+                            draftBio = if (shouldSeed) snapshot.user?.bio.orEmpty() else current.draftBio,
+                            draftBirthDate = if (shouldSeed) snapshot.user?.birthDate.orEmpty() else current.draftBirthDate,
+                            draftGender = if (shouldSeed) normalizedGender else current.draftGender,
+                            settings = snapshot.settings,
+                            hasLocationPermission = locGranted,
+                            isDeviceLocationEnabled = locationProvider.isDeviceLocationEnabled(),
+                            detectedCityName = if (snapshot.settings.locationEnabled && locGranted) {
+                                locationProvider.detectedCityName.value
+                            } else {
+                                null
+                            },
+                            favoritesCount = snapshot.favoritesCount,
+                            plansCount = snapshot.plansCount,
+                            reviewsCount = snapshot.reviewsCount
+                        )
+                    }
+                }
+            }
+
+            launch {
+                locationProvider.detectedCityName.collect { city ->
+                    _uiState.update { current ->
+                        val allowCity = current.effectiveLocationEnabled
+                        current.copy(detectedCityName = if (allowCity) city else null)
+                    }
                 }
             }
         }
@@ -165,6 +192,7 @@ class ProfileViewModel(
 
     fun syncSystemPermissions() {
         val locGranted = locationProvider.hasLocationPermission()
+        val gpsEnabled = locationProvider.isDeviceLocationEnabled()
         val notifGranted = planReminderScheduler.hasNotificationPermission()
         if (!locGranted) {
             locationProvider.clearLocation()
@@ -175,8 +203,11 @@ class ProfileViewModel(
             planReminderScheduler.cancelAll()
         }
         _uiState.update {
+            val allowCity = it.settings.locationEnabled && locGranted
             it.copy(
                 hasLocationPermission = locGranted,
+                isDeviceLocationEnabled = gpsEnabled,
+                detectedCityName = if (allowCity) locationProvider.detectedCityName.value else null,
                 hasNotificationPermission = notifGranted
             )
         }
@@ -197,7 +228,7 @@ class ProfileViewModel(
                     _uiState.update {
                         it.copy(
                             errorMessage = failure.message
-                                ?: "Gagal menyegarkan data profil. Periksa koneksi internet Anda."
+                                ?: "Gagal menyegarkan data profil. Periksa koneksi internetmu."
                         )
                     }
                 }
@@ -208,10 +239,11 @@ class ProfileViewModel(
     }
 
     fun onFullNameChange(name: String) {
-        if (name.length > ProfileValidator.MAX_NAME_LENGTH) return
+        val singleLine = name.replace(Regex("[\\r\\n]+"), " ")
+        if (singleLine.length > ProfileValidator.MAX_NAME_LENGTH) return
         _uiState.update {
             it.copy(
-                draftFullName = name,
+                draftFullName = singleLine,
                 fieldErrors = it.fieldErrors.copy(fullNameError = null),
                 errorMessage = null
             )
@@ -230,20 +262,28 @@ class ProfileViewModel(
     }
 
     fun onCityChange(city: String) {
-        if (city.length > ProfileValidator.MAX_CITY_LENGTH) return
+        val singleLine = city.replace(Regex("[\\r\\n]+"), " ")
+        if (singleLine.length > ProfileValidator.MAX_CITY_LENGTH) return
         _uiState.update {
             it.copy(
-                draftCity = city,
+                draftCity = singleLine,
                 fieldErrors = it.fieldErrors.copy(cityError = null),
                 errorMessage = null
             )
         }
     }
 
+    fun applyDetectedCityToDraft() {
+        val city = _uiState.value.detectedCityName?.takeIf { it.isNotBlank() } ?: return
+        onCityChange(city)
+    }
+
     fun onPhoneChange(phone: String) {
-        val filtered = phone.filterIndexed { index, ch ->
-            ch.isDigit() || (ch == '+' && index == 0) || ch == ' ' || ch == '-'
-        }
+        val filtered = phone
+            .replace(Regex("[\\r\\n]+"), "")
+            .filterIndexed { index, ch ->
+                ch.isDigit() || (ch == '+' && index == 0) || ch == ' ' || ch == '-'
+            }
         if (filtered.length > 20) return
         _uiState.update {
             it.copy(
@@ -278,14 +318,19 @@ class ProfileViewModel(
 
     fun hasLocationPermission(): Boolean = locationProvider.hasLocationPermission()
 
+    fun isDeviceLocationEnabled(): Boolean = locationProvider.isDeviceLocationEnabled()
+
     fun hasNotificationPermission(): Boolean = planReminderScheduler.hasNotificationPermission()
 
     fun toggleLocation(enabled: Boolean) {
         val hasPerm = locationProvider.hasLocationPermission()
+        val gpsEnabled = locationProvider.isDeviceLocationEnabled()
         _uiState.update {
             it.copy(
                 settings = it.settings.copy(locationEnabled = enabled),
-                hasLocationPermission = hasPerm
+                hasLocationPermission = hasPerm,
+                isDeviceLocationEnabled = gpsEnabled,
+                detectedCityName = if (enabled && hasPerm) locationProvider.detectedCityName.value else null
             )
         }
         if (enabled && hasPerm) {
@@ -511,7 +556,7 @@ class ProfileViewModel(
                             isSaving = false,
                             accountDeleted = true,
                             dialogErrorMessage = null,
-                            actionMessage = "Akun dan seluruh data Anda telah dihapus secara permanen."
+                            actionMessage = "Akun dan seluruh datamu telah dihapus secara permanen."
                         )
                     }
                 },

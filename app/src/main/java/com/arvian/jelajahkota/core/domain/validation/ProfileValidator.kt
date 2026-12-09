@@ -43,6 +43,7 @@ object ProfileValidator {
 
     const val MAX_NAME_LENGTH = 80
     const val MIN_NAME_LENGTH = 2
+    const val MIN_CITY_LENGTH = 2
     const val MAX_CITY_LENGTH = 80
     const val MAX_BIO_LENGTH = 300
     val MIN_BIRTH_DATE: LocalDate = LocalDate.of(1900, 1, 1)
@@ -60,6 +61,9 @@ object ProfileValidator {
         "Denpasar"
     )
 
+    private val nameRegex = Regex("^[\\p{L}\\p{M}.'\\-\\s]+$")
+    private val cityRegex = Regex("^[\\p{L}\\p{M}0-9.,'\\-\\s]+$")
+    private val phoneAllowedCharsRegex = Regex("^\\+?[0-9]+$")
     private val phoneRegex = Regex("^\\+?[0-9]{9,15}$")
     private val isoDateFormatter = DateTimeFormatter.ofPattern("uuuu-MM-dd")
         .withResolverStyle(ResolverStyle.STRICT)
@@ -75,20 +79,25 @@ object ProfileValidator {
         gender: String,
         today: LocalDate = LocalDate.now()
     ): Pair<ValidatedProfilePayload?, ProfileFieldErrors> {
-        val trimmedName = fullName.trim()
+        val trimmedName = fullName.replace(Regex("[\\r\\n]+"), " ").replace(Regex("\\s{2,}"), " ").trim()
         val nameError = when {
             trimmedName.isBlank() -> "Nama lengkap tidak boleh kosong."
             trimmedName.length < MIN_NAME_LENGTH -> "Nama lengkap minimal $MIN_NAME_LENGTH karakter."
             trimmedName.length > MAX_NAME_LENGTH -> "Nama lengkap maksimal $MAX_NAME_LENGTH karakter."
+            !nameRegex.matches(trimmedName) || trimmedName.none { it.isLetter() } ->
+                "Nama lengkap hanya boleh berisi huruf, spasi, titik, atau tanda hubung."
             else -> null
         }
 
         val (normalizedPhone, phoneError) = validateAndNormalizePhone(phone)
-        val trimmedCity = city.trim()
-        val cityError = if (trimmedCity.length > MAX_CITY_LENGTH) {
-            "Nama kota maksimal $MAX_CITY_LENGTH karakter."
-        } else {
-            null
+        val trimmedCity = city.replace(Regex("[\\r\\n]+"), " ").replace(Regex("\\s{2,}"), " ").trim()
+        val cityError = when {
+            trimmedCity.isEmpty() -> null
+            trimmedCity.length < MIN_CITY_LENGTH -> "Nama kota minimal $MIN_CITY_LENGTH karakter."
+            trimmedCity.length > MAX_CITY_LENGTH -> "Nama kota maksimal $MAX_CITY_LENGTH karakter."
+            !cityRegex.matches(trimmedCity) || trimmedCity.none { it.isLetter() } ->
+                "Format nama kota tidak valid."
+            else -> null
         }
 
         val trimmedBio = bio.trim()
@@ -125,17 +134,27 @@ object ProfileValidator {
     }
 
     fun validateAndNormalizePhone(raw: String): Pair<String, String?> {
-        val trimmed = raw.trim()
+        val trimmed = raw.replace(Regex("[\\r\\n]+"), "").trim()
         if (trimmed.isEmpty()) return "" to null
         val stripped = trimmed.replace(Regex("[\\s\\-()]+"), "")
+        if (!phoneAllowedCharsRegex.matches(stripped)) {
+            return stripped to "Nomor telepon hanya boleh berisi angka dan awalan +."
+        }
         val normalized = when {
             stripped.startsWith("0") && stripped.length >= 2 -> "+62${stripped.substring(1)}"
+            stripped.startsWith("62") && stripped.length >= 10 -> "+$stripped"
             else -> stripped
         }
-        return if (phoneRegex.matches(normalized)) {
-            normalized to null
-        } else {
-            normalized to "Gunakan nomor HP valid (9–14 digit awalan 0, atau 9–15 digit awalan +62)."
+        val digitCount = normalized.count { it.isDigit() }
+        return when {
+            normalized.startsWith("+0") ->
+                normalized to "Kode negara setelah + tidak boleh diawali angka 0."
+            normalized.startsWith("+620") ->
+                normalized to "Setelah +62 langsung tulis nomor tanpa angka 0 di depan."
+            digitCount < 9 -> normalized to "Nomor telepon terlalu pendek (minimal 9 digit)."
+            digitCount > 15 -> normalized to "Nomor telepon terlalu panjang (maksimal 15 digit)."
+            phoneRegex.matches(normalized) -> normalized to null
+            else -> normalized to "Format nomor telepon tidak valid. Contoh: 081234567890."
         }
     }
 

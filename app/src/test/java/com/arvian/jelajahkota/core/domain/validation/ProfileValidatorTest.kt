@@ -108,4 +108,79 @@ class ProfileValidatorTest {
         assertNull(tooLongPayload)
         assertNotNull(tooLongErrors.phoneError)
     }
+
+    @Test
+    fun phone62WithoutPlus_normalizesToE164AndInvalidPrefixesReturnDetailedErrors() {
+        val (validPayload, validErrors) = ProfileValidator.validate(
+            fullName = "Arvian Diva",
+            phone = "62812 3456 7890",
+            city = "Kota Malang",
+            bio = "",
+            birthDate = "",
+            gender = "",
+            today = fixedToday
+        )
+        assertFalse(validErrors.hasErrors)
+        assertEquals("+6281234567890", validPayload?.phone)
+
+        val (_, zeroAfterPlus) = ProfileValidator.validateAndNormalizePhone("+08123456789")
+        assertNotNull(zeroAfterPlus)
+        assertTrue(zeroAfterPlus!!.contains("diawali angka 0"))
+
+        val (_, zeroAfter62) = ProfileValidator.validateAndNormalizePhone("+620812345678")
+        assertNotNull(zeroAfter62)
+        assertTrue(zeroAfter62!!.contains("+62"))
+
+        val (_, tooShort) = ProfileValidator.validateAndNormalizePhone("08123")
+        assertNotNull(tooShort)
+        assertTrue(tooShort!!.contains("minimal 9 digit"))
+
+        val (_, nonDigits) = ProfileValidator.validateAndNormalizePhone("0812abc6789")
+        assertNotNull(nonDigits)
+        assertTrue(nonDigits!!.contains("hanya boleh berisi angka"))
+    }
+
+    @Test
+    fun invalidNameAndCityCharacters_areRejectedAndNewlinesCollapsedToSingleLine() {
+        val (invalidPayload, invalidErrors) = ProfileValidator.validate(
+            fullName = "12345",
+            phone = "",
+            city = "@@@",
+            bio = "",
+            birthDate = "",
+            gender = "",
+            today = fixedToday
+        )
+        assertNull(invalidPayload)
+        assertNotNull(invalidErrors.fullNameError)
+        assertNotNull(invalidErrors.cityError)
+
+        val (shortCityPayload, shortCityErrors) = ProfileValidator.validate(
+            fullName = "Arvian\nDiva",
+            phone = "0812\n34567890",
+            city = "A",
+            bio = "",
+            birthDate = "",
+            gender = "",
+            today = fixedToday
+        )
+        assertNull(shortCityPayload)
+        assertNull(shortCityErrors.fullNameError)
+        assertNull(shortCityErrors.phoneError)
+        assertNotNull(shortCityErrors.cityError)
+
+        val (cleanedPayload, cleanedErrors) = ProfileValidator.validate(
+            fullName = "Arvian\nDiva",
+            phone = "0812\n34567890",
+            city = "Kota\nMalang",
+            bio = "",
+            birthDate = "",
+            gender = "",
+            today = fixedToday
+        )
+        assertFalse(cleanedErrors.hasErrors)
+        assertEquals("Arvian Diva", cleanedPayload?.fullName)
+        assertEquals("+6281234567890", cleanedPayload?.phone)
+        assertEquals("Kota Malang", cleanedPayload?.city)
+    }
 }

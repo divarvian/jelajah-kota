@@ -123,12 +123,26 @@ fun SettingsRoute(
         }
     }
 
+    val showGpsOffSnackbar: () -> Unit = {
+        onShowSnackbar(
+            AppSnackbarRequest(
+                message = "Izin lokasi aktif, tetapi layanan lokasi (GPS) di perangkatmu sedang mati.",
+                actionLabel = "Aktifkan GPS",
+                onAction = { openDeviceLocationSettings(context) }
+            )
+        )
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             viewModel.toggleLocation(true)
-            onShowMessage("Akses lokasi aktif. Jarak destinasi kini ditampilkan.")
+            if (!viewModel.isDeviceLocationEnabled()) {
+                showGpsOffSnackbar()
+            } else {
+                onShowMessage("Akses lokasi aktif. Jarak destinasi kini ditampilkan.")
+            }
         } else {
             viewModel.toggleLocation(false)
             val activity = context.findActivity()
@@ -187,6 +201,9 @@ fun SettingsRoute(
                 locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
             } else {
                 viewModel.toggleLocation(enable)
+                if (enable && !viewModel.isDeviceLocationEnabled()) {
+                    showGpsOffSnackbar()
+                }
             }
         },
         onToggleDarkMode = viewModel::toggleDarkMode,
@@ -268,9 +285,16 @@ fun SettingsScreen(
                 checked = uiState.darkModeEnabled,
                 onCheckedChange = onToggleDarkMode
             )
+            val locationSubtitle = when {
+                uiState.effectiveLocationEnabled && !uiState.isDeviceLocationEnabled ->
+                    "Aktif, nyalakan GPS perangkat agar jarak dan kota terbaca"
+                uiState.effectiveLocationEnabled && !uiState.detectedCityName.isNullOrBlank() ->
+                    "Aktif (${uiState.detectedCityName}), tampilkan jarak dan destinasi terdekat"
+                else -> "Tampilkan jarak dan urutan destinasi terdekat"
+            }
             SwitchItemRow(
                 title = "Akses Lokasi",
-                subtitle = "Bantu tampilkan jarak & urutan destinasi terdekat",
+                subtitle = locationSubtitle,
                 checked = uiState.effectiveLocationEnabled,
                 onCheckedChange = onToggleLocation
             )
@@ -283,8 +307,8 @@ fun SettingsScreen(
                 SectionHeader(title = "Notifikasi")
                 Spacer(modifier = Modifier.height(8.dp))
                 SwitchItemRow(
-                    title = "Pengingat Rencana Kunjungan (H-1)",
-                    subtitle = "Notifikasi lokal otomatis pada H-1 (09:00) dan Hari-H (07:00) jadwal wisata Anda",
+                    title = "Pengingat Kunjungan",
+                    subtitle = "Kirim pengingat sehari sebelum dan di hari kunjungan",
                     checked = uiState.effectivePlanRemindersEnabled,
                     onCheckedChange = onTogglePlanReminders
                 )
@@ -297,7 +321,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 NavigationItemRow(
                     title = "Ubah Kata Sandi",
-                    subtitle = "Perbarui kata sandi dengan verifikasi sandi lama",
+                    subtitle = "Ganti kata sandi akunmu secara berkala",
                     onClick = {
                         onDismissError()
                         showChangePasswordDialog = true
@@ -305,7 +329,7 @@ fun SettingsScreen(
                 )
                 NavigationItemRow(
                     title = "Hapus Akun Permanen",
-                    subtitle = "Hapus akun, profil, favorit, rencana, ulasan & foto unggahan",
+                    subtitle = "Hapus akun dan seluruh datamu secara permanen",
                     titleColor = colorScheme.error,
                     onClick = {
                         onDismissError()
@@ -380,13 +404,13 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Kirim pertanyaan, laporan kendala, atau usulan destinasi Kota Malang ke $SUPPORT_EMAIL.",
+                        text = "Kirim pertanyaan, laporan kendala, atau usulan destinasi ke $SUPPORT_EMAIL.",
                         fontFamily = Lato,
                         fontSize = 13.sp,
                         lineHeight = 19.sp
                     )
                     Text(
-                        text = "Jam Operasional: Senin – Jumat, pukul 09.00 – 17.00 WIB.",
+                        text = "Layanan tersedia Senin - Jumat, 09.00 - 17.00 WIB.",
                         fontFamily = Lato,
                         fontSize = 12.sp,
                         color = colorScheme.onSurfaceVariant
@@ -586,7 +610,7 @@ private fun DeleteAccountDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Tindakan ini TIDAK dapat dibatalkan. Profil, foto avatar, daftar favorit, rencana kunjungan, seluruh ulasan, dan foto galeri yang Anda unggah akan dihapus permanen.",
+                    text = "Akun, profil, favorit, jadwal, ulasan, dan foto unggahanmu akan dihapus permanen dan tidak bisa dikembalikan.",
                     fontFamily = Lato,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -769,6 +793,12 @@ private fun openAppSettings(context: Context) {
         data = Uri.fromParts("package", context.packageName, null)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openDeviceLocationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }
 }
 

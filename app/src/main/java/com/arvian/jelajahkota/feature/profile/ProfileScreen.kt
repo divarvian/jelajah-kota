@@ -11,8 +11,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -165,7 +170,7 @@ fun ProfileRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     uiState: ProfileUiState,
@@ -343,30 +348,69 @@ fun ProfileScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
 
-                            if (user.city.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
+                            val detectedCity = uiState.detectedCityName
+                                ?.takeIf { uiState.effectiveLocationEnabled && it.isNotBlank() }
+                            if (user.city.isNotBlank() || detectedCity != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
 
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(colorScheme.primaryContainer)
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.LocationOn,
-                                        contentDescription = null,
-                                        tint = colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = user.city,
-                                        fontFamily = Lato,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        color = colorScheme.onPrimaryContainer
-                                    )
+                                    if (user.city.isNotBlank()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(colorScheme.primaryContainer)
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.LocationOn,
+                                                contentDescription = null,
+                                                tint = colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = user.city,
+                                                fontFamily = Lato,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    if (detectedCity != null) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(colorScheme.secondaryContainer)
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MyLocation,
+                                                contentDescription = null,
+                                                tint = colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Saat ini di $detectedCity",
+                                                fontFamily = Lato,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = colorScheme.onSecondaryContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -388,26 +432,34 @@ fun ProfileScreen(
 
                     // Interactive Activity Statistics Row
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ProfileStatCard(
                             count = uiState.favoritesCount.toString(),
                             label = "Favorit",
                             onClick = onNavigateToFavorites,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
                         )
                         ProfileStatCard(
                             count = uiState.plansCount.toString(),
                             label = "Rencana",
                             onClick = onNavigateToPlans,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
                         )
                         ProfileStatCard(
                             count = uiState.reviewsCount.toString(),
                             label = "Ulasan",
                             onClick = onNavigateToMyReviews,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
                         )
                     }
 
@@ -432,7 +484,7 @@ fun ProfileScreen(
                             ProfileMenuItem(
                                 icon = Icons.Default.FavoriteBorder,
                                 title = "Tempat Favorit",
-                                subtitle = "Destinasi yang Anda simpan",
+                                subtitle = "Destinasi yang kamu simpan",
                                 onClick = onNavigateToFavorites
                             )
                             HorizontalDivider(thickness = 0.5.dp, color = colorScheme.outlineVariant)
@@ -446,7 +498,7 @@ fun ProfileScreen(
                             ProfileMenuItem(
                                 icon = Icons.Default.RateReview,
                                 title = "Ulasan Saya",
-                                subtitle = "Kelola ulasan dan rating yang Anda tulis",
+                                subtitle = "Kelola ulasan dan rating yang kamu tulis",
                                 onClick = onNavigateToMyReviews
                             )
                         }
@@ -557,7 +609,7 @@ fun ProfileScreen(
             },
             text = {
                 Text(
-                    text = "Apakah Anda yakin ingin keluar dari akun JelajahKota?",
+                    text = "Yakin ingin keluar dari akun JelajahKota?",
                     fontFamily = Lato,
                     fontSize = 14.sp
                 )
@@ -610,15 +662,15 @@ fun ProfileScreen(
                 ) {
                     HelpSectionItem(
                         heading = "Apakah saya harus masuk untuk melihat wisata?",
-                        body = "Tidak. Anda dapat menjelajahi katalog destinasi Kota Malang, detail tempat, galeri, serta membaca ulasan secara bebas sebagai Tamu."
+                        body = "Tidak. Kamu bisa menjelajahi katalog destinasi, melihat detail tempat, membuka galeri, dan membaca ulasan sebagai Tamu."
                     )
                     HelpSectionItem(
                         heading = "Kapan saya perlu masuk akun?",
-                        body = "Masuk akun dibutuhkan saat menyimpan destinasi ke Favorit, menjadwalkan Rencana Kunjungan, menulis/mengubah ulasan, atau mengunggah foto pengunjung."
+                        body = "Masuk akun dibutuhkan saat menyimpan destinasi ke Favorit, menjadwalkan Rencana Kunjungan, menulis atau mengubah ulasan, dan mengunggah foto pengunjung."
                     )
                     HelpSectionItem(
                         heading = "Hubungi Tim JelajahKota",
-                        body = "Butuh bantuan lebih lanjut atau ingin menyarankan destinasi baru di Kota Malang? Hubungi kami di $SUPPORT_EMAIL."
+                        body = "Butuh bantuan lebih lanjut atau ingin menyarankan destinasi baru? Hubungi kami di $SUPPORT_EMAIL."
                     )
                 }
             },
@@ -662,11 +714,11 @@ fun ProfileScreen(
             sections = listOf(
                 InfoSection(
                     heading = "JelajahKota v${BuildConfig.VERSION_NAME}",
-                    body = "Panduan eksplorasi kota berbasis Android native yang membantu wisatawan menemukan destinasi ikonik, merencanakan kunjungan, serta berbagi ulasan dan foto perjalanan di Kota Malang & sekitarnya."
+                    body = "Panduan eksplorasi kota yang membantumu menemukan destinasi menarik, menyusun jadwal kunjungan, serta berbagi ulasan dan foto perjalanan."
                 ),
                 InfoSection(
-                    heading = "Teknologi & Lisensi",
-                    body = "Dibangun dengan Kotlin, Jetpack Compose, Material 3, dan Supabase. Font Josefin Sans & Lato didistribusikan di bawah lisensi SIL Open Font License (OFL)."
+                    heading = "Lisensi Font",
+                    body = "Font Josefin Sans dan Lato digunakan di bawah lisensi SIL Open Font License (OFL)."
                 )
             ),
             onDismiss = { showAboutDialog = false }
@@ -708,26 +760,33 @@ private fun ProfileStatCard(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        color = colorScheme.surfaceVariant,
+        color = colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, colorScheme.outlineVariant)
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(vertical = 14.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = count,
                 fontFamily = JosefinSans,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
-                color = colorScheme.primary
+                color = colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
                 fontFamily = Lato,
                 fontSize = 11.sp,
-                color = colorScheme.onSurfaceVariant
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

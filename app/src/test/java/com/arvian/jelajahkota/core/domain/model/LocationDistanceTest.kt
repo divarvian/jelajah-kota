@@ -1,7 +1,10 @@
 package com.arvian.jelajahkota.core.domain.model
 
+import com.arvian.jelajahkota.core.common.location.AndroidLocationProvider
+import com.arvian.jelajahkota.core.common.location.UserCoordinates
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -55,5 +58,20 @@ class LocationDistanceTest {
         assertEquals(1, metrics.countForStar(2))
         assertEquals(0, metrics.countForStar(1))
         assertEquals(0.5f, metrics.fractionForStar(5), 0.01f)
+    }
+
+    @Test
+    fun fallbackNearestKnownCity_resolvesNearbyIndonesianCitiesAndNullFarAway() {
+        assertEquals(
+            "Kota Malang",
+            AndroidLocationProvider.fallbackNearestKnownCity(UserCoordinates(-7.9778, 112.6305))
+        )
+        assertEquals(
+            "Kota Batu",
+            AndroidLocationProvider.fallbackNearestKnownCity(UserCoordinates(-7.8712, 112.5269))
+        )
+        assertNull(
+            AndroidLocationProvider.fallbackNearestKnownCity(UserCoordinates(0.0, 0.0))
+        )
     }
 }

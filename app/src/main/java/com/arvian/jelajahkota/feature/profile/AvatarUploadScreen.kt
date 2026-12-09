@@ -269,9 +269,9 @@ fun AvatarUploadScreen(
 
                 Text(
                     text = if (previewUri != null) {
-                        "Pratinjau foto baru siap disimpan. Ketuk \"Simpan Foto\" untuk menerapkan ke profil, ulasan, dan galeri Anda."
+                        "Pratinjau foto baru siap disimpan. Ketuk \"Simpan Foto\" untuk menerapkan ke profil, ulasan, dan galerimu."
                     } else {
-                        "Foto besar otomatis dioptimalkan (maks. 512px) • Perubahan langsung tampil di ulasan & galeri Anda."
+                        "Pilih foto profil terbaikmu. Foto ini juga tampil di ulasan dan galeri."
                     },
                     fontFamily = Lato,
                     fontSize = 12.sp,
@@ -395,7 +395,7 @@ fun AvatarUploadScreen(
             },
             text = {
                 Text(
-                    text = "Foto profil Anda akan dihapus dan diganti dengan inisial monogram nama Anda.",
+                    text = "Foto profil akan dihapus dan diganti dengan inisial namamu.",
                     fontFamily = Lato,
                     fontSize = 14.sp
                 )

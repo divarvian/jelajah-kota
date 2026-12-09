@@ -31,7 +31,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -64,7 +67,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,6 +108,7 @@ fun EditProfileRoute(
         onPhoneChange = viewModel::onPhoneChange,
         onBioChange = viewModel::onBioChange,
         onCityChange = viewModel::onCityChange,
+        onUseDetectedCity = viewModel::applyDetectedCityToDraft,
         onBirthDateChange = viewModel::onBirthDateChange,
         onGenderChange = viewModel::onGenderChange,
         onSaveClick = viewModel::saveProfile,
@@ -123,7 +129,8 @@ fun EditProfileScreen(
     onGenderChange: (String) -> Unit,
     onSaveClick: () -> Unit,
     onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onUseDetectedCity: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val scrollState = rememberScrollState()
@@ -175,7 +182,7 @@ fun EditProfileScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Lengkapi data profil Anda. Selain nama lengkap, semua kolom bersifat opsional dan dapat diperbarui kapan saja.",
+                text = "Selain nama lengkap, kolom lainnya bersifat opsional.",
                 fontFamily = Lato,
                 fontWeight = FontWeight.Normal,
                 fontSize = 13.sp,
@@ -193,7 +200,8 @@ fun EditProfileScreen(
                     label = "Email Akun",
                     enabled = false,
                     readOnly = true,
-                    supportingText = "Dikelola otomatis oleh akun",
+                    singleLine = true,
+                    helperText = "Dikelola otomatis oleh akun",
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Email,
@@ -210,10 +218,14 @@ fun EditProfileScreen(
                 label = "Nama Lengkap *",
                 placeholder = "Masukkan nama lengkap",
                 enabled = !uiState.isSaving,
+                singleLine = true,
                 isError = uiState.fieldErrors.fullNameError != null,
                 errorMessage = uiState.fieldErrors.fullNameError,
                 supportingText = "${uiState.draftFullName.length}/${ProfileValidator.MAX_NAME_LENGTH}",
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Next
+                ),
                 keyboardActions = KeyboardActions(onNext = { phoneFocusRequester.requestFocus() }),
                 leadingIcon = {
                     Icon(
@@ -229,11 +241,12 @@ fun EditProfileScreen(
                 value = uiState.draftPhone,
                 onValueChange = onPhoneChange,
                 label = "Nomor Telepon",
-                placeholder = "Contoh: 081234567890 atau +6281234567890",
+                placeholder = "Contoh: 081234567890",
                 enabled = !uiState.isSaving,
+                singleLine = true,
                 isError = uiState.fieldErrors.phoneError != null,
                 errorMessage = uiState.fieldErrors.phoneError,
-                supportingText = "Opsional • 9–15 digit",
+                helperText = "Opsional, awalan 08 atau +62 (9-15 digit)",
                 modifier = Modifier.focusRequester(phoneFocusRequester),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Phone,
@@ -245,6 +258,22 @@ fun EditProfileScreen(
                         imageVector = Icons.Default.Phone,
                         contentDescription = null
                     )
+                },
+                trailingIcon = if (uiState.draftPhone.isNotBlank() && !uiState.isSaving) {
+                    {
+                        IconButton(
+                            onClick = { onPhoneChange("") },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Hapus nomor telepon",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else {
+                    null
                 }
             )
 
@@ -258,11 +287,16 @@ fun EditProfileScreen(
                     value = uiState.draftCity,
                     onValueChange = onCityChange,
                     label = "Kota Domisili",
-                    placeholder = "Pilih atau ketik kota domisili (opsional)",
+                    placeholder = "Pilih atau ketik kota",
                     enabled = !uiState.isSaving,
+                    singleLine = true,
                     isError = uiState.fieldErrors.cityError != null,
                     errorMessage = uiState.fieldErrors.cityError,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    helperText = "Opsional, tampil di halaman profil",
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Next
+                    ),
                     keyboardActions = KeyboardActions(
                         onNext = {
                             cityDropdownExpanded = false
@@ -333,6 +367,43 @@ fun EditProfileScreen(
                 }
             }
 
+            val detectedCity = uiState.detectedCityName
+                ?.takeIf { uiState.effectiveLocationEnabled && it.isNotBlank() }
+            if (detectedCity != null && !uiState.draftCity.equals(detectedCity, ignoreCase = true)) {
+                Spacer(modifier = Modifier.height(6.dp))
+                AssistChip(
+                    onClick = {
+                        cityDropdownExpanded = false
+                        onUseDetectedCity()
+                    },
+                    enabled = !uiState.isSaving,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = "Gunakan lokasi saat ini ($detectedCity)",
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        labelColor = colorScheme.onSecondaryContainer
+                    ),
+                    border = null
+                )
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
             val displayBirthDate = remember(uiState.draftBirthDate) {
@@ -382,9 +453,11 @@ fun EditProfileScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = displayBirthDate.ifBlank { "Pilih tanggal lahir melalui kalender" },
+                            text = displayBirthDate.ifBlank { "Pilih tanggal lahir" },
                             fontFamily = Lato,
                             fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = if (displayBirthDate.isNotBlank()) {
                                 colorScheme.onSurface
                             } else {
@@ -475,12 +548,13 @@ fun EditProfileScreen(
                 value = uiState.draftBio,
                 onValueChange = onBioChange,
                 label = "Bio",
-                placeholder = "Ceritakan sedikit tentang gaya perjalananmu...",
+                placeholder = "Ceritakan gaya perjalananmu...",
                 enabled = !uiState.isSaving,
                 isError = uiState.fieldErrors.bioError != null,
                 errorMessage = uiState.fieldErrors.bioError,
                 supportingText = "${uiState.draftBio.length}/${ProfileValidator.MAX_BIO_LENGTH}",
                 singleLine = false,
+                maxLines = 4,
                 modifier = Modifier.focusRequester(bioFocusRequester)
             )
 
@@ -531,7 +605,7 @@ fun EditProfileScreen(
             },
             text = {
                 Text(
-                    text = "Perubahan profil yang belum disimpan akan hilang jika Anda keluar dari halaman ini.",
+                    text = "Perubahan profil yang belum disimpan akan hilang jika kamu keluar.",
                     fontFamily = Lato,
                     fontSize = 14.sp
                 )

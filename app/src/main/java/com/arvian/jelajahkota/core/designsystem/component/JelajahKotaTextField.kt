@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
@@ -38,10 +40,12 @@ fun JelajahKotaTextField(
     trailingIcon: (@Composable () -> Unit)? = null,
     isError: Boolean = false,
     errorMessage: String? = null,
+    helperText: String? = null,
     supportingText: String? = null,
     enabled: Boolean = true,
     readOnly: Boolean = false,
     singleLine: Boolean = true,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default
@@ -77,6 +81,7 @@ fun JelajahKotaTextField(
             enabled = enabled,
             readOnly = readOnly,
             singleLine = singleLine,
+            maxLines = if (singleLine) 1 else maxLines,
             visualTransformation = visualTransformation,
             leadingIcon = leadingIcon,
             trailingIcon = trailingIcon,
@@ -89,7 +94,9 @@ fun JelajahKotaTextField(
                         fontFamily = Lato,
                         fontWeight = FontWeight.Normal,
                         fontSize = 14.sp,
-                        color = colorScheme.onSurfaceVariant
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = if (singleLine) 1 else maxLines,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             },
@@ -124,32 +131,48 @@ fun JelajahKotaTextField(
             keyboardActions = keyboardActions
         )
 
-        if (showError || !supportingText.isNullOrBlank()) {
+        if (showError || !helperText.isNullOrBlank() || !supportingText.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (showError) {
-                    Text(
-                        text = errorMessage,
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        color = colorScheme.error,
-                        modifier = Modifier
-                            .weight(1f)
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                    )
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
+                when {
+                    showError -> {
+                        Text(
+                            text = errorMessage,
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 12.sp,
+                            color = colorScheme.error,
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                        )
+                    }
+                    !helperText.isNullOrBlank() -> {
+                        Text(
+                            text = helperText,
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    else -> {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
                 if (!supportingText.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = supportingText,
                         fontFamily = Lato,
                         fontWeight = FontWeight.Normal,
                         fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         color = colorScheme.onSurfaceVariant
                     )
                 }
