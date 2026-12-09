@@ -300,11 +300,22 @@ object SupabaseMappers {
         "place_kayutangan" -> R.drawable.img_destination_kayutangan
         "place_bromo" -> R.drawable.img_destination_bromo
         "place_alun_tugu" -> R.drawable.img_destination_alun_tugu
+        "place_museum_brawijaya" -> R.drawable.img_destination_kayutangan
         "place_waterfall" -> R.drawable.img_destination_waterfall
+        "place_balekambang" -> R.drawable.img_category_beach
+        "place_candi_singosari" -> R.drawable.img_destination_kayutangan
         "place_museum_angkut" -> R.drawable.img_destination_photo
         "place_alun_batu" -> R.drawable.img_destination_night_view
+        "place_jatim_park_1" -> R.drawable.img_destination_photo
+        "place_jatim_park_2" -> R.drawable.img_destination_photo
+        "place_jatim_park_3" -> R.drawable.img_destination_night_view
         "place_malioboro" -> R.drawable.img_place_malioboro
+        "place_taman_sari" -> R.drawable.img_city_yogyakarta
+        "place_ibarbo_park" -> R.drawable.img_destination_photo
+        "place_prambanan" -> R.drawable.img_city_yogyakarta
         "place_kota_lama" -> R.drawable.img_place_kota_lama
+        "place_lawang_sewu" -> R.drawable.img_place_kota_lama
+        "place_sam_poo_kong" -> R.drawable.img_place_kota_lama
         else -> R.drawable.img_destination_photo
     }
 

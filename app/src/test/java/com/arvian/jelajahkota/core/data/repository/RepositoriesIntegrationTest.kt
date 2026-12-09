@@ -24,12 +24,20 @@ class RepositoriesIntegrationTest {
         assertEquals(0, jakartaResults.size)
 
         val semarangResults = repo.searchPlaces(query = "", cityId = "semarang", categoryId = null).first()
-        assertEquals(1, semarangResults.size)
-        assertEquals("place_kota_lama", semarangResults.first().id)
+        assertEquals(3, semarangResults.size)
+        assertEquals(
+            setOf("place_kota_lama", "place_lawang_sewu", "place_sam_poo_kong"),
+            semarangResults.map { it.id }.toSet()
+        )
 
         val malangHeritage = repo.searchPlaces(query = "", cityId = "malang", categoryId = "cat_heritage").first()
-        assertEquals(1, malangHeritage.size)
-        assertEquals("place_kayutangan", malangHeritage.first().id)
+        assertEquals(2, malangHeritage.size)
+        assertEquals(
+            setOf("place_kayutangan", "place_museum_brawijaya"),
+            malangHeritage.map { it.id }.toSet()
+        )
+
+        assertEquals(20, repo.getPlaces().first().size)
     }
 
     @Test
