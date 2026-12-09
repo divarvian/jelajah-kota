@@ -13,17 +13,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -31,7 +40,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,12 +62,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -67,19 +83,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arvian.jelajahkota.core.designsystem.component.AuthRequiredDialog
+import com.arvian.jelajahkota.core.designsystem.component.InteractiveStarRatingBar
+import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaAsyncImage
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaOutlinedButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaUserAvatar
+import com.arvian.jelajahkota.core.designsystem.component.RatingStarsBar
+import com.arvian.jelajahkota.core.designsystem.component.formatRating
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
-import com.arvian.jelajahkota.core.designsystem.theme.StarYellow
+import com.arvian.jelajahkota.core.designsystem.theme.starAccentColor
 import com.arvian.jelajahkota.core.domain.model.Review
 import com.arvian.jelajahkota.core.domain.model.ReviewReportReason
 import com.arvian.jelajahkota.core.domain.model.ReviewSortOption
-import java.util.Locale
+import com.arvian.jelajahkota.core.domain.validation.ReviewValidator
+import com.arvian.jelajahkota.navigation.AppSnackbarRequest
+import com.arvian.jelajahkota.navigation.PendingPostAuthAction
 import kotlin.math.roundToInt
 
 @Composable
@@ -88,24 +110,56 @@ fun ReviewsRoute(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
     onNavigateToSignIn: () -> Unit = {},
-    onShowMessage: (String) -> Unit = {}
+    pendingPostAuthAction: PendingPostAuthAction? = null,
+    onSetPendingPostAuthAction: (PendingPostAuthAction?) -> Unit = {},
+    onConsumePendingPostAuthAction: (PendingPostAuthAction) -> Boolean = { false },
+    onShowMessage: (String) -> Unit = {},
+    onShowSnackbar: (AppSnackbarRequest) -> Unit = { onShowMessage(it.message) }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var resumeWriteTrigger by remember { mutableIntStateOf(0) }
+    var resumeReportReviewId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(uiState.actionMessage) {
-        val message = uiState.actionMessage
-        if (message != null) {
-            viewModel.consumeActionMessage()
-            onShowMessage(message)
-        }
+        val message = uiState.actionMessage ?: return@LaunchedEffect
+        viewModel.consumeActionMessage()
+        onShowMessage(message)
     }
 
     LaunchedEffect(uiState.errorMessage) {
-        val error = uiState.errorMessage
-        // Surface non-dialog errors (e.g., delete / helpful vote failures) via Snackbar
-        if (error != null && uiState.dialogErrorMessage == null) {
+        val error = uiState.errorMessage ?: return@LaunchedEffect
+        if (uiState.dialogErrorMessage == null) {
             viewModel.clearError()
-            onShowMessage(error)
+            onShowSnackbar(
+                AppSnackbarRequest(
+                    message = error,
+                    actionLabel = "Coba Lagi",
+                    onAction = viewModel::refresh
+                )
+            )
+        }
+    }
+
+    // Resume interrupted Guest review/helpful/report intent automatically after signing in.
+    LaunchedEffect(uiState.isLoggedIn, pendingPostAuthAction, uiState.placeId) {
+        if (!uiState.isLoggedIn || uiState.placeId.isBlank()) return@LaunchedEffect
+        when (val pending = pendingPostAuthAction) {
+            is PendingPostAuthAction.OpenWriteReview -> {
+                if (pending.placeId == uiState.placeId && onConsumePendingPostAuthAction(pending)) {
+                    resumeWriteTrigger += 1
+                }
+            }
+            is PendingPostAuthAction.ToggleHelpfulReview -> {
+                if (pending.placeId == uiState.placeId && onConsumePendingPostAuthAction(pending)) {
+                    viewModel.toggleHelpful(pending.reviewId)
+                }
+            }
+            is PendingPostAuthAction.OpenReportReview -> {
+                if (pending.placeId == uiState.placeId && onConsumePendingPostAuthAction(pending)) {
+                    resumeReportReviewId = pending.reviewId
+                }
+            }
+            else -> Unit
         }
     }
 
@@ -114,6 +168,7 @@ fun ReviewsRoute(
         onSearchQueryChange = viewModel::onSearchQueryChange,
         onStarFilterToggle = viewModel::onStarFilterToggle,
         onClearStarFilter = viewModel::clearStarFilter,
+        onResetFilters = viewModel::onResetFilters,
         onSortOptionSelected = viewModel::onSortOptionSelected,
         onRefresh = viewModel::refresh,
         onLoadMore = viewModel::loadMore,
@@ -125,8 +180,13 @@ fun ReviewsRoute(
         onConsumeSubmitSuccess = viewModel::consumeSubmitSuccess,
         onConsumeReportSuccess = viewModel::consumeReportSuccess,
         onDismissError = viewModel::clearError,
+        onClearDialogError = viewModel::clearDialogError,
         onNavigateBack = onNavigateBack,
         onNavigateToSignIn = onNavigateToSignIn,
+        onSetPendingPostAuthAction = onSetPendingPostAuthAction,
+        resumeWriteTrigger = resumeWriteTrigger,
+        resumeReportReviewId = resumeReportReviewId,
+        onConsumedResumeReport = { resumeReportReviewId = null },
         modifier = modifier
     )
 }
@@ -145,33 +205,78 @@ fun ReviewsScreen(
     onNavigateToSignIn: () -> Unit = {},
     onStarFilterToggle: (Int) -> Unit = {},
     onClearStarFilter: () -> Unit = {},
+    onResetFilters: () -> Unit = {},
     onSortOptionSelected: (ReviewSortOption) -> Unit = {},
     onRefresh: () -> Unit = {},
     onLoadMore: () -> Unit = {},
     onToggleHelpful: (String) -> Unit = {},
     onReportReview: (reviewId: String, reason: ReviewReportReason, details: String) -> Unit = { _, _, _ -> },
     onConsumeSubmitSuccess: () -> Unit = {},
-    onConsumeReportSuccess: () -> Unit = {}
+    onConsumeReportSuccess: () -> Unit = {},
+    onClearDialogError: () -> Unit = {},
+    onSetPendingPostAuthAction: (PendingPostAuthAction?) -> Unit = {},
+    resumeWriteTrigger: Int = 0,
+    resumeReportReviewId: String? = null,
+    onConsumedResumeReport: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var showWriteReviewDialog by remember { mutableStateOf(false) }
-    var editingReview by remember { mutableStateOf<Review?>(null) }
-    var deletingReview by remember { mutableStateOf<Review?>(null) }
-    var reportingReview by remember { mutableStateOf<Review?>(null) }
+    val focusManager = LocalFocusManager.current
+    var showWriteReviewDialog by rememberSaveable { mutableStateOf(false) }
+    var editingReviewId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingReviewId by rememberSaveable { mutableStateOf<String?>(null) }
+    var reportingReviewId by rememberSaveable { mutableStateOf<String?>(null) }
     var authPromptAction by remember { mutableStateOf<String?>(null) }
+    var pendingAuthToSave by remember { mutableStateOf<PendingPostAuthAction?>(null) }
 
-    // Close write/edit dialog ONLY after backend confirms success so user text is never lost on failure
+    val allKnownReviews = remember(uiState.reviews, uiState.userOwnReview) {
+        buildList {
+            uiState.userOwnReview?.let { add(it) }
+            addAll(uiState.reviews)
+        }.distinctBy { it.id }
+    }
+    val editingReview = remember(editingReviewId, allKnownReviews) {
+        editingReviewId?.let { id -> allKnownReviews.firstOrNull { it.id == id } }
+    }
+    val deletingReview = remember(deletingReviewId, allKnownReviews) {
+        deletingReviewId?.let { id -> allKnownReviews.firstOrNull { it.id == id } }
+    }
+    val reportingReview = remember(reportingReviewId, allKnownReviews) {
+        reportingReviewId?.let { id -> allKnownReviews.firstOrNull { it.id == id } }
+    }
+
+    LaunchedEffect(resumeWriteTrigger) {
+        if (resumeWriteTrigger > 0) {
+            val own = uiState.userOwnReview
+            onDismissError()
+            if (own != null) {
+                editingReviewId = own.id
+            } else {
+                showWriteReviewDialog = true
+            }
+        }
+    }
+
+    LaunchedEffect(resumeReportReviewId, allKnownReviews) {
+        val targetId = resumeReportReviewId ?: return@LaunchedEffect
+        val target = allKnownReviews.firstOrNull { it.id == targetId }
+        if (target != null) {
+            onDismissError()
+            reportingReviewId = target.id
+            onConsumedResumeReport()
+        }
+    }
+
     LaunchedEffect(uiState.submitSuccess) {
         if (uiState.submitSuccess) {
             showWriteReviewDialog = false
-            editingReview = null
+            editingReviewId = null
             onConsumeSubmitSuccess()
         }
     }
 
     LaunchedEffect(uiState.reportSuccess) {
         if (uiState.reportSuccess) {
-            reportingReview = null
+            reportingReviewId = null
             onConsumeReportSuccess()
         }
     }
@@ -180,255 +285,311 @@ fun ReviewsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.background)
+            .imePadding()
     ) {
         JelajahKotaTopAppBar(
             title = "Rating dan Ulasan",
+            subtitle = uiState.placeName.takeIf { it.isNotBlank() },
             onNavigateBack = onNavigateBack
         )
 
         PullToRefreshBox(
             isRefreshing = uiState.isRefreshing,
             onRefresh = onRefresh,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 8.dp)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Spacer(modifier = Modifier.height(12.dp))
-
-                JelajahKotaTextField(
-                    value = uiState.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = "Cari ulasan...",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null
-                        )
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                val filledStars = uiState.metrics.overallRating.roundToInt().coerceIn(0, 5)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Row {
-                            repeat(5) { index ->
+                item(key = "reviews_header") {
+                    Column {
+                        JelajahKotaTextField(
+                            value = uiState.searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            placeholder = "Cari ulasan atau nama penulis...",
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = { focusManager.clearFocus() }
+                            ),
+                            leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = null,
-                                    tint = if (index < filledStars) StarYellow else colorScheme.outlineVariant,
-                                    modifier = Modifier.size(20.dp)
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null
                                 )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (uiState.metrics.totalReviews > 0) {
-                                String.format(Locale.US, "%.2f", uiState.metrics.overallRating)
-                            } else {
-                                "0.0"
                             },
-                            fontFamily = Lato,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp,
-                            color = colorScheme.onBackground
-                        )
-                    }
-
-                    Text(
-                        text = "${uiState.metrics.totalReviews} Ulasan",
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        color = colorScheme.onBackground
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Interactive 5-star to 1-star distribution computed strictly from real reviews
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (star in 5 downTo 1) {
-                        StarDistributionRow(
-                            star = star,
-                            fraction = uiState.metrics.fractionForStar(star),
-                            count = uiState.metrics.countForStar(star),
-                            isSelected = uiState.selectedStarFilter == star,
-                            onClick = { onStarFilterToggle(star) }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Sort & active star-filter chips
-                LazyRow(
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val activeStar = uiState.selectedStarFilter
-                    if (activeStar != null) {
-                        item(key = "active_star") {
-                            FilterChip(
-                                selected = true,
-                                onClick = onClearStarFilter,
-                                label = {
-                                    Text(
-                                        text = "$activeStar Bintang",
-                                        fontFamily = Lato,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Hapus filter bintang",
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = colorScheme.primaryContainer,
-                                    selectedLabelColor = colorScheme.onPrimaryContainer
-                                )
-                            )
-                        }
-                    }
-
-                    items(ReviewSortOption.entries, key = { it.name }) { option ->
-                        FilterChip(
-                            selected = uiState.sortOption == option,
-                            onClick = { onSortOptionSelected(option) },
-                            label = {
-                                Text(
-                                    text = option.label,
-                                    fontFamily = Lato,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-                HorizontalDivider(color = colorScheme.outlineVariant)
-                Spacer(modifier = Modifier.height(18.dp))
-
-                if (uiState.isLoading) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(100.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = colorScheme.primary)
-                    }
-                } else if (uiState.filteredReviews.isEmpty()) {
-                    val emptyText = when {
-                        uiState.selectedStarFilter != null ->
-                            "Belum ada ulasan dengan rating ${uiState.selectedStarFilter} bintang."
-                        uiState.searchQuery.isNotBlank() ->
-                            "Tidak ada ulasan yang cocok dengan pencarian \"${uiState.searchQuery}\"."
-                        else ->
-                            "Belum ada ulasan untuk destinasi ini. Jadilah yang pertama berbagi pengalaman!"
-                    }
-                    Text(
-                        text = emptyText,
-                        fontFamily = Lato,
-                        fontSize = 14.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp)
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        uiState.filteredReviews.forEach { review ->
-                            val isOwner = uiState.currentUser != null &&
-                                review.userId.isNotBlank() &&
-                                review.userId == uiState.currentUser.id
-
-                            ReviewItemCard(
-                                review = review,
-                                isOwner = isOwner,
-                                onEditClick = {
-                                    onDismissError()
-                                    editingReview = review
-                                },
-                                onDeleteClick = { deletingReview = review },
-                                onToggleHelpful = {
-                                    if (uiState.isLoggedIn) {
-                                        onToggleHelpful(review.id)
-                                    } else {
-                                        authPromptAction = "menandai ulasan sebagai membantu"
-                                    }
-                                },
-                                onReportClick = {
-                                    if (uiState.isLoggedIn) {
-                                        onDismissError()
-                                        reportingReview = review
-                                    } else {
-                                        authPromptAction = "melaporkan ulasan ini"
+                            trailingIcon = if (uiState.searchQuery.isNotEmpty()) {
+                                {
+                                    IconButton(
+                                        onClick = { onSearchQueryChange("") },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Clear,
+                                            contentDescription = "Hapus pencarian ulasan",
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
+                            } else {
+                                null
+                            }
+                        )
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RatingStarsBar(
+                                    rating = uiState.metrics.overallRating.toFloat(),
+                                    starSize = 20.dp,
+                                    spacing = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (uiState.metrics.totalReviews > 0) {
+                                        formatRating(uiState.metrics.overallRating.toFloat())
+                                    } else {
+                                        "0.0"
+                                    },
+                                    fontFamily = Lato,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 22.sp,
+                                    color = colorScheme.onBackground
+                                )
+                            }
+
+                            Text(
+                                text = "${uiState.metrics.totalReviews} Ulasan",
+                                fontFamily = Lato,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = colorScheme.onBackground
                             )
                         }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (star in 5 downTo 1) {
+                                StarDistributionRow(
+                                    star = star,
+                                    fraction = uiState.metrics.fractionForStar(star),
+                                    count = uiState.metrics.countForStar(star),
+                                    isSelected = uiState.selectedStarFilter == star,
+                                    onClick = { onStarFilterToggle(star) }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        LazyRow(
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val activeStar = uiState.selectedStarFilter
+                            if (activeStar != null) {
+                                item(key = "active_star") {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = onClearStarFilter,
+                                        label = {
+                                            Text(
+                                                text = "$activeStar Bintang",
+                                                fontFamily = Lato,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Hapus filter bintang",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = colorScheme.primaryContainer,
+                                            selectedLabelColor = colorScheme.onPrimaryContainer
+                                        )
+                                    )
+                                }
+                            }
+
+                            items(ReviewSortOption.entries, key = { it.name }) { option ->
+                                FilterChip(
+                                    selected = uiState.sortOption == option,
+                                    onClick = { onSortOptionSelected(option) },
+                                    label = {
+                                        Text(
+                                            text = option.label,
+                                            fontFamily = Lato,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = colorScheme.outlineVariant)
+                    }
+                }
+
+                if (uiState.isLoading) {
+                    item(key = "reviews_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(140.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = colorScheme.primary)
+                        }
+                    }
+                } else if (uiState.filteredReviews.isEmpty()) {
+                    item(key = "reviews_empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp, horizontal = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            val emptyText = when {
+                                uiState.selectedStarFilter != null ->
+                                    "Belum ada ulasan dengan rating ${uiState.selectedStarFilter} bintang."
+                                uiState.searchQuery.isNotBlank() ->
+                                    "Tidak ada ulasan yang cocok dengan pencarian \"${uiState.searchQuery}\"."
+                                else ->
+                                    "Belum ada ulasan untuk destinasi ini. Jadilah yang pertama berbagi pengalaman!"
+                            }
+                            Text(
+                                text = emptyText,
+                                fontFamily = Lato,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            if (uiState.hasActiveFilters) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                JelajahKotaOutlinedButton(
+                                    text = "Reset Filter",
+                                    onClick = onResetFilters,
+                                    modifier = Modifier.width(180.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(uiState.filteredReviews, key = { it.id }) { review ->
+                        val isOwner = uiState.currentUser != null &&
+                            review.userId.isNotBlank() &&
+                            review.userId == uiState.currentUser.id
+
+                        ReviewItemCard(
+                            review = review,
+                            isOwner = isOwner,
+                            onEditClick = {
+                                onDismissError()
+                                editingReviewId = review.id
+                            },
+                            onDeleteClick = { deletingReviewId = review.id },
+                            onToggleHelpful = {
+                                if (uiState.isLoggedIn) {
+                                    onToggleHelpful(review.id)
+                                } else {
+                                    pendingAuthToSave = PendingPostAuthAction.ToggleHelpfulReview(
+                                        placeId = uiState.placeId,
+                                        reviewId = review.id
+                                    )
+                                    authPromptAction = "menandai ulasan sebagai membantu"
+                                }
+                            },
+                            onReportClick = {
+                                if (uiState.isLoggedIn) {
+                                    onDismissError()
+                                    reportingReviewId = review.id
+                                } else {
+                                    pendingAuthToSave = PendingPostAuthAction.OpenReportReview(
+                                        placeId = uiState.placeId,
+                                        reviewId = review.id
+                                    )
+                                    authPromptAction = "melaporkan ulasan ini"
+                                }
+                            }
+                        )
                     }
 
                     if (uiState.hasMore) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        if (uiState.isLoadingMore) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    strokeWidth = 2.5.dp,
-                                    color = colorScheme.primary
+                        item(key = "reviews_load_more") {
+                            if (uiState.isLoadingMore) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = colorScheme.primary
+                                    )
+                                }
+                            } else {
+                                JelajahKotaOutlinedButton(
+                                    text = "Muat Ulasan Lainnya",
+                                    onClick = onLoadMore
                                 )
                             }
-                        } else {
-                            JelajahKotaOutlinedButton(
-                                text = "Muat Ulasan Lainnya",
-                                onClick = onLoadMore
-                            )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(28.dp))
+                item(key = "reviews_bottom_spacer") {
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+        }
 
-                val existingOwn = uiState.userOwnReview
-                JelajahKotaPrimaryButton(
-                    text = if (existingOwn != null) "Edit Ulasan Anda" else "Tulis Ulasan",
-                    onClick = {
-                        if (!uiState.isLoggedIn) {
-                            authPromptAction = "menulis ulasan untuk destinasi ini"
-                        } else if (existingOwn != null) {
-                            onDismissError()
-                            editingReview = existingOwn
-                        } else {
-                            onDismissError()
-                            showWriteReviewDialog = true
+        // Fixed Sticky Bottom Bar CTA
+        val existingOwn = uiState.userOwnReview
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = colorScheme.surface,
+            shadowElevation = 8.dp
+        ) {
+            Column(modifier = Modifier.navigationBarsPadding()) {
+                HorizontalDivider(thickness = 0.5.dp, color = colorScheme.outlineVariant)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                ) {
+                    JelajahKotaPrimaryButton(
+                        text = if (existingOwn != null) "Edit Ulasan Anda" else "Tulis Ulasan",
+                        onClick = {
+                            if (!uiState.isLoggedIn) {
+                                pendingAuthToSave = PendingPostAuthAction.OpenWriteReview(uiState.placeId)
+                                authPromptAction = "menulis ulasan untuk destinasi ini"
+                            } else if (existingOwn != null) {
+                                onDismissError()
+                                editingReviewId = existingOwn.id
+                            } else {
+                                onDismissError()
+                                showWriteReviewDialog = true
+                            }
                         }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
+                    )
+                }
             }
         }
     }
@@ -438,10 +599,15 @@ fun ReviewsScreen(
         AuthRequiredDialog(
             actionLabel = pendingAuth,
             onConfirmSignIn = {
+                onSetPendingPostAuthAction(pendingAuthToSave)
                 authPromptAction = null
+                pendingAuthToSave = null
                 onNavigateToSignIn()
             },
-            onDismiss = { authPromptAction = null }
+            onDismiss = {
+                authPromptAction = null
+                pendingAuthToSave = null
+            }
         )
     }
 
@@ -449,10 +615,11 @@ fun ReviewsScreen(
         ReviewEditorDialog(
             title = "Tulis Ulasan",
             confirmLabel = "Kirim Ulasan",
-            initialRating = 5,
+            initialRating = 0,
             initialContent = "",
             isSubmitting = uiState.isSubmitting,
             errorMessage = uiState.dialogErrorMessage,
+            onClearError = onClearDialogError,
             onDismiss = {
                 if (!uiState.isSubmitting) {
                     onDismissError()
@@ -465,51 +632,50 @@ fun ReviewsScreen(
         )
     }
 
-    val reviewToEdit = editingReview
-    if (reviewToEdit != null) {
+    if (editingReview != null) {
         ReviewEditorDialog(
             title = "Edit Ulasan",
             confirmLabel = "Simpan",
-            initialRating = reviewToEdit.rating.roundToInt().coerceIn(1, 5),
-            initialContent = reviewToEdit.content,
+            initialRating = editingReview.rating.roundToInt().coerceIn(1, 5),
+            initialContent = editingReview.content,
             isSubmitting = uiState.isSubmitting,
             errorMessage = uiState.dialogErrorMessage,
+            onClearError = onClearDialogError,
             onDismiss = {
                 if (!uiState.isSubmitting) {
                     onDismissError()
-                    editingReview = null
+                    editingReviewId = null
                 }
             },
             onSubmit = { rating, content ->
-                onUpdateReview(reviewToEdit.id, rating, content)
+                onUpdateReview(editingReview.id, rating, content)
             }
         )
     }
 
-    val reviewToDelete = deletingReview
-    if (reviewToDelete != null) {
+    if (deletingReview != null) {
         DeleteReviewConfirmDialog(
             onConfirm = {
-                onDeleteReview(reviewToDelete.id)
-                deletingReview = null
+                onDeleteReview(deletingReview.id)
+                deletingReviewId = null
             },
-            onDismiss = { deletingReview = null }
+            onDismiss = { deletingReviewId = null }
         )
     }
 
-    val reviewToReport = reportingReview
-    if (reviewToReport != null) {
+    if (reportingReview != null) {
         ReportReviewDialog(
             isSubmitting = uiState.isSubmitting,
             errorMessage = uiState.dialogErrorMessage,
+            onClearError = onClearDialogError,
             onDismiss = {
                 if (!uiState.isSubmitting) {
                     onDismissError()
-                    reportingReview = null
+                    reportingReviewId = null
                 }
             },
             onSubmit = { reason, details ->
-                onReportReview(reviewToReport.id, reason, details)
+                onReportReview(reportingReview.id, reason, details)
             }
         )
     }
@@ -524,15 +690,29 @@ internal fun ReviewEditorDialog(
     isSubmitting: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
-    onSubmit: (rating: Int, content: String) -> Unit
+    onSubmit: (rating: Int, content: String) -> Unit,
+    onClearError: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var selectedRating by remember(initialRating) { mutableIntStateOf(initialRating) }
-    var reviewText by remember(initialContent) { mutableStateOf(initialContent) }
+    var selectedRating by rememberSaveable(initialRating) { mutableIntStateOf(initialRating) }
+    var reviewText by rememberSaveable(initialContent) { mutableStateOf(initialContent) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    val isDirty = selectedRating != initialRating || reviewText.trim() != initialContent.trim()
+
+    val requestClose: () -> Unit = {
+        if (!isSubmitting) {
+            if (isDirty) {
+                showDiscardConfirm = true
+            } else {
+                onDismiss()
+            }
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        onDismissRequest = requestClose,
         containerColor = colorScheme.surface,
         titleContentColor = colorScheme.onSurface,
         title = {
@@ -543,56 +723,58 @@ internal fun ReviewEditorDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = "Pilih Rating",
                     fontFamily = Lato,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                     color = colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    for (star in 1..5) {
-                        Icon(
-                            imageVector = if (star <= selectedRating) Icons.Default.Star else Icons.Outlined.StarOutline,
-                            contentDescription = "Rating $star bintang",
-                            tint = if (star <= selectedRating) StarYellow else colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clickable(enabled = !isSubmitting) { selectedRating = star }
-                        )
-                    }
-                }
+
+                InteractiveStarRatingBar(
+                    selectedRating = selectedRating,
+                    onRatingSelected = { star ->
+                        selectedRating = star
+                        localError = null
+                        onClearError()
+                    },
+                    enabled = !isSubmitting
+                )
 
                 Spacer(modifier = Modifier.height(16.dp))
 
+                val trimmedLen = reviewText.trim().length
                 JelajahKotaTextField(
                     value = reviewText,
                     onValueChange = { updated ->
                         if (updated.length <= Review.MAX_CONTENT_LENGTH) {
                             reviewText = updated
                             localError = null
+                            onClearError()
                         }
                     },
                     label = "Pengalaman Anda",
                     placeholder = "Ceritakan kesan, fasilitas, atau tips berkunjung...",
                     singleLine = false,
                     enabled = !isSubmitting,
-                    supportingText = "Minimal ${Review.MIN_CONTENT_LENGTH} karakter • ${reviewText.length}/${Review.MAX_CONTENT_LENGTH}"
+                    supportingText = "Minimal ${Review.MIN_CONTENT_LENGTH} karakter • $trimmedLen/${Review.MAX_CONTENT_LENGTH}"
                 )
 
                 val displayError = localError ?: errorMessage
                 if (!displayError.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = displayError,
                         fontFamily = Lato,
                         fontSize = 12.sp,
-                        color = colorScheme.error
+                        color = colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
@@ -601,13 +783,11 @@ internal fun ReviewEditorDialog(
             TextButton(
                 enabled = !isSubmitting,
                 onClick = {
-                    val trimmed = reviewText.trim()
-                    when {
-                        trimmed.isBlank() ->
-                            localError = "Isi ulasan tidak boleh kosong."
-                        trimmed.length < Review.MIN_CONTENT_LENGTH ->
-                            localError = "Isi ulasan minimal ${Review.MIN_CONTENT_LENGTH} karakter."
-                        else -> onSubmit(selectedRating, trimmed)
+                    val error = ReviewValidator.validate(selectedRating, reviewText)
+                    if (error != null) {
+                        localError = error
+                    } else {
+                        onSubmit(selectedRating, reviewText.trim())
                     }
                 }
             ) {
@@ -628,7 +808,7 @@ internal fun ReviewEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(enabled = !isSubmitting, onClick = onDismiss) {
+            TextButton(enabled = !isSubmitting, onClick = requestClose) {
                 Text(
                     text = "Batal",
                     fontFamily = Lato,
@@ -637,6 +817,51 @@ internal fun ReviewEditorDialog(
             }
         }
     )
+
+    if (showDiscardConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            containerColor = colorScheme.surface,
+            title = {
+                Text(
+                    text = "Buang Draf Ulasan?",
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Perubahan yang belum disimpan akan hilang jika Anda menutup jendela ini.",
+                    fontFamily = Lato,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirm = false
+                        onDismiss()
+                    }
+                ) {
+                    Text(
+                        text = "Buang",
+                        fontFamily = Lato,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardConfirm = false }) {
+                    Text(
+                        text = "Lanjut Menulis",
+                        fontFamily = Lato,
+                        color = colorScheme.onSurface
+                    )
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -644,11 +869,15 @@ private fun ReportReviewDialog(
     isSubmitting: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
-    onSubmit: (reason: ReviewReportReason, details: String) -> Unit
+    onSubmit: (reason: ReviewReportReason, details: String) -> Unit,
+    onClearError: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var selectedReason by remember { mutableStateOf(ReviewReportReason.SPAM) }
-    var details by remember { mutableStateOf("") }
+    var selectedReasonName by rememberSaveable { mutableStateOf(ReviewReportReason.SPAM.name) }
+    val selectedReason = runCatching { ReviewReportReason.valueOf(selectedReasonName) }
+        .getOrDefault(ReviewReportReason.SPAM)
+    var details by rememberSaveable { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
@@ -674,45 +903,72 @@ private fun ReportReviewDialog(
                     color = colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                ReviewReportReason.entries.forEach { reason ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = !isSubmitting) { selectedReason = reason }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = selectedReason == reason,
-                            onClick = { if (!isSubmitting) selectedReason = reason }
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = reason.label,
-                            fontFamily = Lato,
-                            fontSize = 13.sp,
-                            color = colorScheme.onSurface
-                        )
+                Column(modifier = Modifier.selectableGroup()) {
+                    ReviewReportReason.entries.forEach { reason ->
+                        val isSelected = selectedReason == reason
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .selectable(
+                                    selected = isSelected,
+                                    enabled = !isSubmitting,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        selectedReasonName = reason.name
+                                        localError = null
+                                        onClearError()
+                                    }
+                                )
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = null,
+                                enabled = !isSubmitting
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = reason.label,
+                                fontFamily = Lato,
+                                fontSize = 13.sp,
+                                color = colorScheme.onSurface
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
+                val labelText = if (selectedReason == ReviewReportReason.OTHER) {
+                    "Catatan tambahan (wajib)"
+                } else {
+                    "Catatan tambahan (opsional)"
+                }
                 JelajahKotaTextField(
                     value = details,
-                    onValueChange = { if (it.length <= 500) details = it },
-                    label = "Catatan tambahan (opsional)",
+                    onValueChange = {
+                        if (it.length <= 500) {
+                            details = it
+                            localError = null
+                            onClearError()
+                        }
+                    },
+                    label = labelText,
                     placeholder = "Jelaskan singkat masalah pada ulasan ini...",
                     singleLine = false,
                     enabled = !isSubmitting,
-                    supportingText = "${details.length}/500"
+                    supportingText = "${details.trim().length}/500"
                 )
-                if (!errorMessage.isNullOrBlank()) {
+                val displayError = localError ?: errorMessage
+                if (!displayError.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = errorMessage,
+                        text = displayError,
                         fontFamily = Lato,
                         fontSize = 12.sp,
-                        color = colorScheme.error
+                        color = colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
@@ -720,7 +976,14 @@ private fun ReportReviewDialog(
         confirmButton = {
             TextButton(
                 enabled = !isSubmitting,
-                onClick = { onSubmit(selectedReason, details) }
+                onClick = {
+                    val trimmed = details.trim()
+                    if (selectedReason == ReviewReportReason.OTHER && trimmed.length < 5) {
+                        localError = "Mohon jelaskan alasan laporan minimal 5 karakter."
+                    } else {
+                        onSubmit(selectedReason, trimmed)
+                    }
+                }
             ) {
                 if (isSubmitting) {
                     CircularProgressIndicator(
@@ -806,10 +1069,12 @@ private fun StarDistributionRow(
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val starColor = starAccentColor()
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 36.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 if (isSelected) colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -822,8 +1087,12 @@ private fun StarDistributionRow(
                     Modifier
                 }
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .toggleable(
+                value = isSelected,
+                role = Role.Checkbox,
+                onValueChange = { onClick() }
+            )
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -841,7 +1110,7 @@ private fun StarDistributionRow(
             Icon(
                 imageVector = Icons.Default.Star,
                 contentDescription = null,
-                tint = StarYellow,
+                tint = starColor,
                 modifier = Modifier.size(14.dp)
             )
         }
@@ -854,13 +1123,15 @@ private fun StarDistributionRow(
                 .clip(CircleShape),
             color = colorScheme.primary,
             trackColor = colorScheme.surfaceVariant,
-            strokeCap = StrokeCap.Round
+            strokeCap = StrokeCap.Round,
+            gapSize = 0.dp,
+            drawStopIndicator = {}
         )
 
         Text(
             text = "$count",
             fontFamily = Lato,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             fontSize = 13.sp,
             color = if (isSelected) colorScheme.primary else colorScheme.onSurfaceVariant,
             textAlign = TextAlign.End,
@@ -874,6 +1145,8 @@ internal fun ReviewItemCard(
     review: Review,
     isOwner: Boolean = false,
     showPlaceName: Boolean = false,
+    placeImageUrl: String? = null,
+    placeImageResId: Int = 0,
     onPlaceClick: (() -> Unit)? = null,
     onEditClick: () -> Unit = {},
     onDeleteClick: () -> Unit = {},
@@ -881,6 +1154,7 @@ internal fun ReviewItemCard(
     onReportClick: (() -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val starColor = starAccentColor()
     var isExpanded by remember(review.id) { mutableStateOf(false) }
     var hasOverflow by remember(review.id, review.content) { mutableStateOf(false) }
 
@@ -910,14 +1184,26 @@ internal fun ReviewItemCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                JelajahKotaUserAvatar(
-                    avatarUrl = review.authorAvatarUrl,
-                    fullName = review.authorName,
-                    size = 40.dp,
-                    contentDescription = review.authorName
-                )
+                if (showPlaceName && (!placeImageUrl.isNullOrBlank() || placeImageResId != 0)) {
+                    JelajahKotaAsyncImage(
+                        imageUrl = placeImageUrl,
+                        fallbackResId = placeImageResId,
+                        contentDescription = review.placeName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                } else {
+                    JelajahKotaUserAvatar(
+                        avatarUrl = review.authorAvatarUrl,
+                        fullName = review.authorName,
+                        size = 40.dp,
+                        contentDescription = null
+                    )
+                }
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = if (showPlaceName && review.placeName.isNotBlank()) review.placeName else review.authorName,
@@ -956,47 +1242,23 @@ internal fun ReviewItemCard(
                 }
             }
 
+            Spacer(modifier = Modifier.width(8.dp))
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.Star,
                     contentDescription = null,
-                    tint = StarYellow,
+                    tint = starColor,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = String.format(Locale.US, "%.1f", review.rating),
+                    text = formatRating(review.rating.toFloat()),
                     fontFamily = Lato,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                     color = colorScheme.onSurface
                 )
-
-                if (isOwner) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    IconButton(
-                        onClick = onEditClick,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit ulasan",
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onDeleteClick,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Hapus ulasan",
-                            tint = colorScheme.error,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                }
             }
         }
 
@@ -1019,21 +1281,25 @@ internal fun ReviewItemCard(
         )
 
         if (hasOverflow) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (isExpanded) "Sembunyikan" else "Selengkapnya",
-                fontFamily = Lato,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                color = colorScheme.primary,
-                modifier = Modifier.clickable { isExpanded = !isExpanded }
-            )
+            Spacer(modifier = Modifier.height(2.dp))
+            TextButton(
+                onClick = { isExpanded = !isExpanded },
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (isExpanded) "Sembunyikan" else "Selengkapnya",
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = colorScheme.primary
+                )
+            }
         }
 
-        // Social interaction footer (helpful votes & moderation report)
+        // Social or Owner footer — cleanly spaced 48dp touch targets prevent accidental delete taps
         val showSocialActions = !isOwner && (onToggleHelpful != null || onReportClick != null)
         if (showSocialActions) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1041,23 +1307,22 @@ internal fun ReviewItemCard(
             ) {
                 if (onToggleHelpful != null) {
                     Surface(
+                        onClick = onToggleHelpful,
                         shape = RoundedCornerShape(20.dp),
                         color = if (review.isHelpfulByMe) colorScheme.primaryContainer else colorScheme.surface,
                         border = BorderStroke(
                             1.dp,
                             if (review.isHelpfulByMe) colorScheme.primary else colorScheme.outlineVariant
                         ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable(onClick = onToggleHelpful)
+                        modifier = Modifier.heightIn(min = 38.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Icon(
                                 imageVector = if (review.isHelpfulByMe) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                contentDescription = "Tandai membantu",
+                                contentDescription = null,
                                 tint = if (review.isHelpfulByMe) colorScheme.primary else colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -1065,7 +1330,7 @@ internal fun ReviewItemCard(
                             Text(
                                 text = if (review.helpfulCount > 0) "Membantu (${review.helpfulCount})" else "Membantu",
                                 fontFamily = Lato,
-                                fontWeight = if (review.isHelpfulByMe) FontWeight.Bold else FontWeight.Medium,
+                                fontWeight = if (review.isHelpfulByMe) FontWeight.Bold else FontWeight.Normal,
                                 fontSize = 12.sp,
                                 color = if (review.isHelpfulByMe) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
                             )
@@ -1076,18 +1341,14 @@ internal fun ReviewItemCard(
                 }
 
                 if (onReportClick != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .then(
-                                if (!review.isReportedByMe) Modifier.clickable(onClick = onReportClick) else Modifier
-                            )
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    TextButton(
+                        onClick = onReportClick,
+                        enabled = !review.isReportedByMe,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Flag,
-                            contentDescription = "Laporkan ulasan",
+                            contentDescription = null,
                             tint = colorScheme.onSurfaceVariant.copy(alpha = if (review.isReportedByMe) 0.5f else 0.85f),
                             modifier = Modifier.size(14.dp)
                         )
@@ -1095,28 +1356,84 @@ internal fun ReviewItemCard(
                         Text(
                             text = if (review.isReportedByMe) "Dilaporkan" else "Laporkan",
                             fontFamily = Lato,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = colorScheme.onSurfaceVariant.copy(alpha = if (review.isReportedByMe) 0.5f else 0.85f)
                         )
                     }
                 }
             }
-        } else if (isOwner && review.helpfulCount > 0) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.ThumbUp,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(13.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = "${review.helpfulCount} orang terbantu oleh ulasan Anda",
-                    fontFamily = Lato,
-                    fontSize = 11.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
+        } else if (isOwner) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (review.helpfulCount > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ThumbUp,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "${review.helpfulCount} terbantu",
+                            fontFamily = Lato,
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = onEditClick,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Edit",
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = colorScheme.primary
+                        )
+                    }
+                    TextButton(
+                        onClick = onDeleteClick,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = colorScheme.error,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Hapus",
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = colorScheme.error
+                        )
+                    }
+                }
             }
         }
     }
@@ -1128,6 +1445,7 @@ private fun ReviewsScreenPreview() {
     JelajahKotaTheme {
         ReviewsScreen(
             uiState = ReviewsUiState(
+                placeName = "Kampung Warna-Warni Jodipan",
                 isLoading = false,
                 reviews = listOf(
                     Review(

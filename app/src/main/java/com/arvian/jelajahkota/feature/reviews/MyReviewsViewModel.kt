@@ -8,6 +8,7 @@ import com.arvian.jelajahkota.core.domain.model.Review
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.repository.ProfileRepository
 import com.arvian.jelajahkota.core.domain.repository.ReviewsRepository
+import com.arvian.jelajahkota.core.domain.validation.ReviewValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,8 +17,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @Immutable
+data class MyReviewDisplayItem(
+    val review: Review,
+    val placeImageUrl: String? = null,
+    val placeImageResId: Int = 0
+)
+
+@Immutable
 data class MyReviewsUiState(
-    val reviews: List<Review> = emptyList(),
+    val items: List<MyReviewDisplayItem> = emptyList(),
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isSubmitting: Boolean = false,
@@ -25,7 +33,10 @@ data class MyReviewsUiState(
     val dialogErrorMessage: String? = null,
     val errorMessage: String? = null,
     val actionMessage: String? = null
-)
+) {
+    val reviews: List<Review>
+        get() = items.map { it.review }
+}
 
 class MyReviewsViewModel(
     private val reviewsRepository: ReviewsRepository,
@@ -39,16 +50,33 @@ class MyReviewsViewModel(
     init {
         observeMyReviews()
         viewModelScope.launch {
-            reviewsRepository.refreshMyReviews()
+            val result = reviewsRepository.refreshMyReviews()
+            result.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = error.message
+                            ?: "Gagal memuat ulasan Anda. Periksa koneksi internet Anda."
+                    )
+                }
+            }
         }
     }
 
     fun refresh() {
         if (_uiState.value.isRefreshing) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true) }
+            _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
             try {
-                reviewsRepository.refreshMyReviews()
+                val result = reviewsRepository.refreshMyReviews()
+                result.onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = error.message
+                                ?: "Gagal menyegarkan ulasan Anda."
+                        )
+                    }
+                }
             } finally {
                 _uiState.update { it.copy(isRefreshing = false) }
             }
@@ -60,42 +88,50 @@ class MyReviewsViewModel(
             combine(
                 profileRepository.getProfile(),
                 reviewsRepository.getAllReviews(),
-                placesRepository.getPlaces()
-            ) { user, allReviews, places ->
+                placesRepository.getPlaces(),
+                reviewsRepository.hasLoadedMyReviews()
+            ) { user, allReviews, places, loaded ->
                 if (user == null) {
-                    emptyList()
+                    Pair(emptyList<MyReviewDisplayItem>(), loaded)
                 } else {
-                    val placeNamesById = places.associate { it.id to it.name }
-                    allReviews
+                    val placesById = places.associateBy { it.id }
+                    val items = allReviews
                         .filter { it.userId == user.id }
+                        .sortedByDescending { it.createdAtEpochMs }
                         .map { review ->
-                            if (review.placeName.isBlank()) {
-                                review.copy(placeName = placeNamesById[review.placeId] ?: "Destinasi Wisata")
+                            val place = placesById[review.placeId]
+                            val enriched = if (review.placeName.isBlank()) {
+                                review.copy(placeName = place?.name ?: "Destinasi Wisata")
                             } else {
                                 review
                             }
+                            MyReviewDisplayItem(
+                                review = enriched,
+                                placeImageUrl = place?.imageUrl,
+                                placeImageResId = place?.imageResId ?: 0
+                            )
                         }
+                    Pair(items, loaded)
                 }
-            }.collect { myReviews ->
-                _uiState.update { it.copy(reviews = myReviews, isLoading = false) }
+            }.collect { (myItems, loaded) ->
+                _uiState.update {
+                    it.copy(
+                        items = myItems,
+                        isLoading = !loaded && myItems.isEmpty()
+                    )
+                }
             }
         }
     }
 
     fun updateReview(reviewId: String, rating: Int, content: String) {
-        val trimmed = content.trim()
-        val validationError = when {
-            trimmed.isBlank() -> "Isi ulasan tidak boleh kosong."
-            trimmed.length < Review.MIN_CONTENT_LENGTH ->
-                "Isi ulasan minimal ${Review.MIN_CONTENT_LENGTH} karakter."
-            trimmed.length > Review.MAX_CONTENT_LENGTH ->
-                "Isi ulasan maksimal ${Review.MAX_CONTENT_LENGTH} karakter."
-            else -> null
-        }
+        if (_uiState.value.isSubmitting) return
+        val validationError = ReviewValidator.validate(rating, content)
         if (validationError != null) {
             _uiState.update { it.copy(dialogErrorMessage = validationError, errorMessage = validationError) }
             return
         }
+        val trimmed = content.trim()
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, dialogErrorMessage = null, errorMessage = null) }
             val result = reviewsRepository.updateReview(
@@ -129,6 +165,7 @@ class MyReviewsViewModel(
     }
 
     fun deleteReview(reviewId: String) {
+        if (_uiState.value.isSubmitting) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
             val result = reviewsRepository.deleteReview(reviewId)
@@ -160,6 +197,10 @@ class MyReviewsViewModel(
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null, dialogErrorMessage = null) }
+    }
+
+    fun clearDialogError() {
+        _uiState.update { it.copy(dialogErrorMessage = null) }
     }
 
     class Factory(

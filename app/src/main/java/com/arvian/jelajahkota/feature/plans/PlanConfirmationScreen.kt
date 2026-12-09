@@ -1,10 +1,12 @@
 package com.arvian.jelajahkota.feature.plans
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,7 +30,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -48,11 +55,12 @@ import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
+import com.arvian.jelajahkota.core.domain.model.VisitPlan
 
 @Composable
 fun PlanConfirmationRoute(
     viewModel: PlansViewModel,
-    onNavigateBack: () -> Unit,
+    onNavigateBack: (visitorCount: Int, notes: String) -> Unit,
     onPlanConfirmed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -65,13 +73,21 @@ fun PlanConfirmationRoute(
         }
     }
 
+    val handleBack: () -> Unit = {
+        if (!uiState.isSaving) {
+            onNavigateBack(uiState.visitorCount, uiState.notes)
+        }
+    }
+
+    BackHandler(enabled = !uiState.isSaving, onBack = handleBack)
+
     PlanConfirmationScreen(
         uiState = uiState,
         onIncrementVisitors = viewModel::incrementVisitors,
         onDecrementVisitors = viewModel::decrementVisitors,
         onNotesChanged = viewModel::onNotesChanged,
         onConfirmClick = viewModel::confirmPlan,
-        onNavigateBack = onNavigateBack,
+        onNavigateBack = handleBack,
         modifier = modifier
     )
 }
@@ -106,116 +122,7 @@ fun PlanConfirmationScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 8.dp)
         ) {
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Tanggal",
-                    fontFamily = Lato,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 14.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = uiState.dateRangeFormatted,
-                    fontFamily = Lato,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    color = colorScheme.onBackground
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = colorScheme.outlineVariant)
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Jumlah Hari",
-                    fontFamily = Lato,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 14.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "${uiState.durationDays} Hari",
-                    fontFamily = Lato,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    color = colorScheme.onBackground
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = colorScheme.outlineVariant)
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Jumlah Pengunjung",
-                    fontFamily = Lato,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 14.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onDecrementVisitors,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.surfaceVariant)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Remove,
-                            contentDescription = "Kurangi pengunjung",
-                            tint = colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    Text(
-                        text = "${uiState.visitorCount} Orang",
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = colorScheme.onBackground,
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-
-                    IconButton(
-                        onClick = onIncrementVisitors,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.surfaceVariant)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Tambah pengunjung",
-                            tint = colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = colorScheme.outlineVariant)
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             val place = uiState.selectedPlace
             if (place != null) {
@@ -270,59 +177,172 @@ fun PlanConfirmationScreen(
                 Spacer(modifier = Modifier.height(20.dp))
             }
 
+            // Single non-duplicated Date & Duration section with quick "Ubah" link back to DatePicker
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(1.dp, colorScheme.primary, RoundedCornerShape(16.dp))
-                        .padding(14.dp)
+                Text(
+                    text = "Jadwal Kunjungan (${uiState.durationDays} Hari)",
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = colorScheme.onBackground
+                )
+                TextButton(
+                    onClick = onNavigateBack,
+                    enabled = !uiState.isSaving,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "Berangkat",
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = uiState.departureFormatted,
+                        text = "Ubah Tanggal",
                         fontFamily = Lato,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = colorScheme.onBackground
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(1.dp, colorScheme.primary, RoundedCornerShape(16.dp))
-                        .padding(14.dp)
-                ) {
-                    Text(
-                        text = "Pulang",
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Normal,
                         fontSize = 12.sp,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = uiState.returnFormatted,
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = colorScheme.onBackground
+                        color = colorScheme.primary
                     )
                 }
             }
 
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, colorScheme.primary),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Berangkat",
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = uiState.departureFormatted,
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, colorScheme.primary),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Pulang",
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = uiState.returnFormatted,
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(color = colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Jumlah Pengunjung",
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = colorScheme.onBackground
+                )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onDecrementVisitors,
+                        enabled = !uiState.isSaving && uiState.visitorCount > VisitPlan.MIN_VISITORS,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Remove,
+                                contentDescription = "Kurangi pengunjung",
+                                tint = if (uiState.visitorCount > VisitPlan.MIN_VISITORS) {
+                                    colorScheme.onSurface
+                                } else {
+                                    colorScheme.onSurface.copy(alpha = 0.35f)
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "${uiState.visitorCount} Orang",
+                        fontFamily = Lato,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = colorScheme.onBackground,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+
+                    IconButton(
+                        onClick = onIncrementVisitors,
+                        enabled = !uiState.isSaving && uiState.visitorCount < VisitPlan.MAX_VISITORS,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Tambah pengunjung",
+                                tint = if (uiState.visitorCount < VisitPlan.MAX_VISITORS) {
+                                    colorScheme.onSurface
+                                } else {
+                                    colorScheme.onSurface.copy(alpha = 0.35f)
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = colorScheme.outlineVariant)
             Spacer(modifier = Modifier.height(20.dp))
 
             JelajahKotaTextField(
@@ -330,7 +350,9 @@ fun PlanConfirmationScreen(
                 onValueChange = onNotesChanged,
                 label = "Catatan Kunjungan (Opsional)",
                 placeholder = "Mis. bawa jaket tebal, kamera, berangkat pukul 07.00...",
-                singleLine = false
+                singleLine = false,
+                enabled = !uiState.isSaving,
+                supportingText = "${uiState.notes.length}/${VisitPlan.MAX_NOTES_LENGTH}"
             )
 
             if (uiState.errorMessage != null) {
@@ -339,7 +361,8 @@ fun PlanConfirmationScreen(
                     text = uiState.errorMessage,
                     fontFamily = Lato,
                     fontSize = 12.sp,
-                    color = colorScheme.error
+                    color = colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
 

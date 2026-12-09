@@ -1,15 +1,18 @@
 package com.arvian.jelajahkota.feature.auth
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
+import com.arvian.jelajahkota.core.domain.validation.AuthValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class ForgotPasswordUiState(
     val email: String = "",
     val isLoading: Boolean = false,
@@ -21,8 +24,6 @@ class ForgotPasswordViewModel(
     private val authRepository: AuthRepository
 ) : ViewModel() {
 
-    private val emailPattern = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
-
     private val _uiState = MutableStateFlow(ForgotPasswordUiState())
     val uiState: StateFlow<ForgotPasswordUiState> = _uiState.asStateFlow()
 
@@ -31,8 +32,11 @@ class ForgotPasswordViewModel(
     }
 
     fun sendResetLink() {
-        val email = _uiState.value.email.trim()
-        if (email.isBlank() || !emailPattern.matches(email)) {
+        val state = _uiState.value
+        if (state.isLoading) return
+
+        val email = state.email.trim()
+        if (!AuthValidator.isValidEmail(email)) {
             _uiState.update { it.copy(errorMessage = "Masukkan alamat email yang valid.") }
             return
         }

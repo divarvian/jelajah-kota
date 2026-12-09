@@ -12,11 +12,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arvian.jelajahkota.core.designsystem.theme.BrandOrangeHeadline
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
+import com.arvian.jelajahkota.core.designsystem.theme.LocalIsDarkTheme
 
 @Composable
 fun HomeHeadline(
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val highlightColor = if (isDark) MaterialTheme.colorScheme.secondary else BrandOrangeHeadline
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -36,7 +40,7 @@ fun HomeHeadline(
             fontWeight = FontWeight.Bold,
             fontSize = 24.sp,
             lineHeight = 30.sp,
-            color = BrandOrangeHeadline
+            color = highlightColor
         )
     }
 }

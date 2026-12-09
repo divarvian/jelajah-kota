@@ -22,33 +22,53 @@ class PlaceGalleryViewModel(
     private val placeId: String
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(PlaceGalleryUiState(placeId = placeId, isLoading = true))
+    private val _uiState = MutableStateFlow(
+        PlaceGalleryUiState(
+            placeId = placeId,
+            placeName = placesRepository.getCachedPlaceById(placeId)?.name.orEmpty(),
+            isLoading = true
+        )
+    )
     val uiState: StateFlow<PlaceGalleryUiState> = _uiState.asStateFlow()
 
     init {
         observeGallery()
         viewModelScope.launch {
-            galleryRepository.refreshPhotosForPlace(placeId)
+            val result = galleryRepository.refreshPhotosForPlace(placeId)
+            result.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = error.message
+                            ?: "Gagal memuat galeri foto. Periksa koneksi internet Anda."
+                    )
+                }
+            }
         }
     }
 
     private fun observeGallery() {
         viewModelScope.launch {
             combine(
-                galleryRepository.getPhotosForPlace(placeId),
-                placesRepository.getPlaceById(placeId),
-                authRepository.getCurrentUser(),
-                galleryRepository.hasMorePhotosForPlace(placeId)
-            ) { photos, place, user, hasMore ->
-                GallerySnapshot(photos, place?.name.orEmpty(), user, hasMore)
+                combine(
+                    galleryRepository.getPhotosForPlace(placeId),
+                    placesRepository.getPlaceById(placeId),
+                    authRepository.getCurrentUser()
+                ) { photos, place, user -> Triple(photos, place?.name.orEmpty(), user) },
+                combine(
+                    galleryRepository.hasMorePhotosForPlace(placeId),
+                    galleryRepository.hasLoadedPhotosForPlace(placeId)
+                ) { hasMore, loaded -> Pair(hasMore, loaded) }
+            ) { (photos, placeName, user), (hasMore, loaded) ->
+                GallerySnapshot(photos, placeName, user, hasMore, loaded)
             }.collect { snapshot ->
                 _uiState.update { current ->
                     current.copy(
-                        placeName = snapshot.placeName,
+                        placeName = snapshot.placeName.ifBlank { current.placeName },
                         photos = snapshot.photos,
                         currentUser = snapshot.user,
                         hasMore = snapshot.hasMore,
-                        isLoading = false
+                        isLoading = !snapshot.hasLoaded && snapshot.photos.isEmpty()
                     )
                 }
             }
@@ -58,9 +78,17 @@ class PlaceGalleryViewModel(
     fun refresh() {
         if (_uiState.value.isRefreshing) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true) }
+            _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
             try {
-                galleryRepository.refreshPhotosForPlace(placeId)
+                val result = galleryRepository.refreshPhotosForPlace(placeId)
+                result.onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = error.message
+                                ?: "Gagal menyegarkan galeri foto. Periksa koneksi internet Anda."
+                        )
+                    }
+                }
             } finally {
                 _uiState.update { it.copy(isRefreshing = false) }
             }
@@ -71,9 +99,14 @@ class PlaceGalleryViewModel(
         val state = _uiState.value
         if (state.isLoadingMore || !state.hasMore) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true) }
+            _uiState.update { it.copy(isLoadingMore = true, errorMessage = null) }
             try {
-                galleryRepository.loadMorePhotosForPlace(placeId)
+                val result = galleryRepository.loadMorePhotosForPlace(placeId)
+                result.onFailure { error ->
+                    _uiState.update {
+                        it.copy(errorMessage = error.message ?: "Gagal memuat foto lainnya.")
+                    }
+                }
             } finally {
                 _uiState.update { it.copy(isLoadingMore = false) }
             }
@@ -81,28 +114,34 @@ class PlaceGalleryViewModel(
     }
 
     fun uploadPhoto(bytes: ByteArray, declaredMimeType: String?, caption: String) {
+        if (_uiState.value.isUploading) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isUploading = true, errorMessage = null) }
+            _uiState.update {
+                it.copy(isUploading = true, uploadErrorMessage = null, errorMessage = null)
+            }
             val result = galleryRepository.uploadPhoto(
                 placeId = placeId,
                 bytes = bytes,
                 declaredMimeType = declaredMimeType,
-                caption = caption
+                caption = caption.trim().take(VisitorPhoto.MAX_CAPTION_LENGTH)
             )
             result.fold(
                 onSuccess = {
                     _uiState.update {
                         it.copy(
                             isUploading = false,
+                            uploadSuccess = true,
+                            uploadErrorMessage = null,
                             actionMessage = "Foto berhasil diunggah ke galeri pengunjung!"
                         )
                     }
                 },
                 onFailure = { error ->
+                    val message = error.message ?: "Gagal mengunggah foto."
                     _uiState.update {
                         it.copy(
                             isUploading = false,
-                            errorMessage = error.message ?: "Gagal mengunggah foto."
+                            uploadErrorMessage = message
                         )
                     }
                 }
@@ -111,6 +150,7 @@ class PlaceGalleryViewModel(
     }
 
     fun updateCaption(photoId: String, caption: String) {
+        if (_uiState.value.isSavingCaption) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSavingCaption = true, dialogErrorMessage = null, errorMessage = null) }
             val result = galleryRepository.updatePhotoCaption(
@@ -133,8 +173,7 @@ class PlaceGalleryViewModel(
                     _uiState.update {
                         it.copy(
                             isSavingCaption = false,
-                            dialogErrorMessage = message,
-                            errorMessage = message
+                            dialogErrorMessage = message
                         )
                     }
                 }
@@ -143,24 +182,46 @@ class PlaceGalleryViewModel(
     }
 
     fun deletePhoto(photo: VisitorPhoto) {
+        if (_uiState.value.isDeleting) return
         viewModelScope.launch {
-            _uiState.update { it.copy(errorMessage = null) }
+            _uiState.update { it.copy(isDeleting = true, errorMessage = null) }
             val result = galleryRepository.deletePhoto(photo)
             result.fold(
                 onSuccess = {
-                    _uiState.update { it.copy(actionMessage = "Foto berhasil dihapus.") }
+                    _uiState.update {
+                        it.copy(
+                            isDeleting = false,
+                            deleteSuccess = true,
+                            actionMessage = "Foto berhasil dihapus."
+                        )
+                    }
                 },
                 onFailure = { error ->
                     _uiState.update {
-                        it.copy(errorMessage = error.message ?: "Gagal menghapus foto.")
+                        it.copy(
+                            isDeleting = false,
+                            errorMessage = error.message ?: "Gagal menghapus foto."
+                        )
                     }
                 }
             )
         }
     }
 
+    fun consumeUploadSuccess() {
+        _uiState.update { it.copy(uploadSuccess = false) }
+    }
+
     fun consumeEditCaptionSuccess() {
         _uiState.update { it.copy(editCaptionSuccess = false) }
+    }
+
+    fun consumeDeleteSuccess() {
+        _uiState.update { it.copy(deleteSuccess = false) }
+    }
+
+    fun clearUploadError() {
+        _uiState.update { it.copy(uploadErrorMessage = null) }
     }
 
     fun reportError(message: String) {
@@ -168,7 +229,9 @@ class PlaceGalleryViewModel(
     }
 
     fun clearError() {
-        _uiState.update { it.copy(errorMessage = null, dialogErrorMessage = null) }
+        _uiState.update {
+            it.copy(errorMessage = null, dialogErrorMessage = null, uploadErrorMessage = null)
+        }
     }
 
     fun consumeActionMessage() {
@@ -179,7 +242,8 @@ class PlaceGalleryViewModel(
         val photos: List<VisitorPhoto>,
         val placeName: String,
         val user: User?,
-        val hasMore: Boolean
+        val hasMore: Boolean,
+        val hasLoaded: Boolean
     )
 
     class Factory(

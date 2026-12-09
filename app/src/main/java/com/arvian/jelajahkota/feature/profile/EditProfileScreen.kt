@@ -1,8 +1,8 @@
 package com.arvian.jelajahkota.feature.profile
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -55,7 +57,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -67,6 +73,7 @@ import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButt
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
+import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
 import com.arvian.jelajahkota.core.domain.model.UserGender
 import com.arvian.jelajahkota.core.domain.validation.ProfileValidator
@@ -119,8 +126,33 @@ fun EditProfileScreen(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val scrollState = rememberScrollState()
     var showBirthDateDialog by remember { mutableStateOf(false) }
     var cityDropdownExpanded by remember { mutableStateOf(false) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    val phoneFocusRequester = remember { FocusRequester() }
+    val cityFocusRequester = remember { FocusRequester() }
+    val bioFocusRequester = remember { FocusRequester() }
+
+    val handleNavigateBack: () -> Unit = {
+        if (!uiState.isSaving) {
+            if (uiState.hasUnsavedProfileChanges) {
+                showDiscardDialog = true
+            } else {
+                onNavigateBack()
+            }
+        }
+    }
+
+    BackHandler(enabled = uiState.isSaving || uiState.hasUnsavedProfileChanges, onBack = handleNavigateBack)
+
+    // Scroll back toward top error field when validation fails on Save.
+    LaunchedEffect(uiState.validationErrorTick) {
+        if (uiState.validationErrorTick > 0 && uiState.fieldErrors.hasErrors) {
+            scrollState.animateScrollTo(0)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -129,7 +161,7 @@ fun EditProfileScreen(
     ) {
         JelajahKotaTopAppBar(
             title = "Ubah Profil",
-            onNavigateBack = onNavigateBack
+            onNavigateBack = handleNavigateBack
         )
 
         Column(
@@ -137,7 +169,7 @@ fun EditProfileScreen(
                 .fillMaxSize()
                 .imePadding()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 24.dp, vertical = 8.dp)
         ) {
             Spacer(modifier = Modifier.height(12.dp))
@@ -153,7 +185,6 @@ fun EditProfileScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Read-only account email (managed by Supabase Auth)
             val accountEmail = uiState.user?.email.orEmpty()
             if (accountEmail.isNotBlank()) {
                 JelajahKotaTextField(
@@ -178,10 +209,12 @@ fun EditProfileScreen(
                 onValueChange = onFullNameChange,
                 label = "Nama Lengkap *",
                 placeholder = "Masukkan nama lengkap",
+                enabled = !uiState.isSaving,
                 isError = uiState.fieldErrors.fullNameError != null,
                 errorMessage = uiState.fieldErrors.fullNameError,
                 supportingText = "${uiState.draftFullName.length}/${ProfileValidator.MAX_NAME_LENGTH}",
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(onNext = { phoneFocusRequester.requestFocus() }),
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Person,
@@ -197,13 +230,16 @@ fun EditProfileScreen(
                 onValueChange = onPhoneChange,
                 label = "Nomor Telepon",
                 placeholder = "Contoh: 081234567890 atau +6281234567890",
+                enabled = !uiState.isSaving,
                 isError = uiState.fieldErrors.phoneError != null,
                 errorMessage = uiState.fieldErrors.phoneError,
                 supportingText = "Opsional • 9–15 digit",
+                modifier = Modifier.focusRequester(phoneFocusRequester),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Phone,
                     imeAction = ImeAction.Next
                 ),
+                keyboardActions = KeyboardActions(onNext = { cityFocusRequester.requestFocus() }),
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Phone,
@@ -214,18 +250,25 @@ fun EditProfileScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Structured City Dropdown Picker (optional)
             ExposedDropdownMenuBox(
-                expanded = cityDropdownExpanded,
-                onExpandedChange = { cityDropdownExpanded = !cityDropdownExpanded }
+                expanded = cityDropdownExpanded && !uiState.isSaving,
+                onExpandedChange = { if (!uiState.isSaving) cityDropdownExpanded = !cityDropdownExpanded }
             ) {
                 JelajahKotaTextField(
                     value = uiState.draftCity,
                     onValueChange = onCityChange,
                     label = "Kota Domisili",
                     placeholder = "Pilih atau ketik kota domisili (opsional)",
+                    enabled = !uiState.isSaving,
                     isError = uiState.fieldErrors.cityError != null,
                     errorMessage = uiState.fieldErrors.cityError,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(
+                        onNext = {
+                            cityDropdownExpanded = false
+                            bioFocusRequester.requestFocus()
+                        }
+                    ),
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.LocationOn,
@@ -234,26 +277,28 @@ fun EditProfileScreen(
                     },
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (uiState.draftCity.isNotBlank()) {
+                            if (uiState.draftCity.isNotBlank() && !uiState.isSaving) {
                                 IconButton(
                                     onClick = { onCityChange("") },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Clear,
                                         contentDescription = "Hapus kota",
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = "Pilih kota",
-                                modifier = Modifier.padding(end = 8.dp)
+                                modifier = Modifier.padding(end = 10.dp)
                             )
                         }
                     },
-                    modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, enabled = true)
+                    modifier = Modifier
+                        .focusRequester(cityFocusRequester)
+                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, enabled = !uiState.isSaving)
                 )
 
                 val filteredCities = remember(uiState.draftCity) {
@@ -264,7 +309,7 @@ fun EditProfileScreen(
 
                 if (filteredCities.isNotEmpty()) {
                     ExposedDropdownMenu(
-                        expanded = cityDropdownExpanded,
+                        expanded = cityDropdownExpanded && !uiState.isSaving,
                         onDismissRequest = { cityDropdownExpanded = false },
                         containerColor = colorScheme.surface
                     ) {
@@ -290,7 +335,6 @@ fun EditProfileScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Structured Birth Date Picker Field (opens Material 3 DatePickerDialog -> ISO DATE in DB)
             val displayBirthDate = remember(uiState.draftBirthDate) {
                 ProfileValidator.formatBirthDateForDisplay(uiState.draftBirthDate)
             }
@@ -305,6 +349,7 @@ fun EditProfileScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Surface(
                     onClick = { showBirthDateDialog = true },
+                    enabled = !uiState.isSaving,
                     shape = RoundedCornerShape(14.dp),
                     color = colorScheme.surfaceContainerLow,
                     border = BorderStroke(
@@ -322,7 +367,7 @@ fun EditProfileScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 14.dp),
+                            .padding(start = 14.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -347,16 +392,16 @@ fun EditProfileScreen(
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        if (uiState.draftBirthDate.isNotBlank()) {
+                        if (uiState.draftBirthDate.isNotBlank() && !uiState.isSaving) {
                             IconButton(
                                 onClick = { onBirthDateChange("") },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Clear,
                                     contentDescription = "Hapus tanggal lahir",
                                     tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -368,14 +413,14 @@ fun EditProfileScreen(
                         text = uiState.fieldErrors.birthDateError,
                         fontFamily = Lato,
                         fontSize = 12.sp,
-                        color = colorScheme.error
+                        color = colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Structured Gender Chip Selector (enum-backed: male / female / prefer_not_to_say)
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Jenis Kelamin",
@@ -394,12 +439,13 @@ fun EditProfileScreen(
                         val isSelected = activeGender == option
                         FilterChip(
                             selected = isSelected,
+                            enabled = !uiState.isSaving,
                             onClick = { onGenderChange(option.code) },
                             label = {
                                 Text(
                                     text = option.label,
                                     fontFamily = Lato,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                     fontSize = 13.sp
                                 )
                             },
@@ -417,7 +463,8 @@ fun EditProfileScreen(
                         text = uiState.fieldErrors.genderError,
                         fontFamily = Lato,
                         fontSize = 12.sp,
-                        color = colorScheme.error
+                        color = colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
@@ -429,19 +476,23 @@ fun EditProfileScreen(
                 onValueChange = onBioChange,
                 label = "Bio",
                 placeholder = "Ceritakan sedikit tentang gaya perjalananmu...",
+                enabled = !uiState.isSaving,
                 isError = uiState.fieldErrors.bioError != null,
                 errorMessage = uiState.fieldErrors.bioError,
                 supportingText = "${uiState.draftBio.length}/${ProfileValidator.MAX_BIO_LENGTH}",
-                singleLine = false
+                singleLine = false,
+                modifier = Modifier.focusRequester(bioFocusRequester)
             )
 
-            if (uiState.errorMessage != null && !uiState.fieldErrors.hasErrors) {
+            // Always show summary error near the Save CTA so off-screen top errors are unmistakable.
+            if (uiState.errorMessage != null) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = uiState.errorMessage,
                     fontFamily = Lato,
                     fontSize = 12.sp,
-                    color = colorScheme.error
+                    color = colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
 
@@ -467,6 +518,51 @@ fun EditProfileScreen(
         }
     }
 
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            containerColor = colorScheme.surface,
+            title = {
+                Text(
+                    text = "Buang Perubahan?",
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Perubahan profil yang belum disimpan akan hilang jika Anda keluar dari halaman ini.",
+                    fontFamily = Lato,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onNavigateBack()
+                    }
+                ) {
+                    Text(
+                        text = "Buang",
+                        fontFamily = Lato,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text(
+                        text = "Lanjut Edit",
+                        fontFamily = Lato,
+                        color = colorScheme.onSurface
+                    )
+                }
+            }
+        )
+    }
+
     if (showBirthDateDialog) {
         val today = remember { LocalDate.now() }
         val todayEndMillis = remember(today) {
@@ -474,6 +570,9 @@ fun EditProfileScreen(
         }
         val minMillis = remember {
             ProfileValidator.MIN_BIRTH_DATE.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val defaultYear2000Millis = remember {
+            LocalDate.of(2000, 1, 1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         }
         val initialSelectedMillis = remember(uiState.draftBirthDate) {
             val (iso, _) = ProfileValidator.validateBirthDateIso(uiState.draftBirthDate, today)
@@ -484,6 +583,7 @@ fun EditProfileScreen(
 
         val datePickerState = rememberDatePickerState(
             initialSelectedDateMillis = initialSelectedMillis,
+            initialDisplayedMonthMillis = initialSelectedMillis ?: defaultYear2000Millis,
             yearRange = 1900..today.year,
             selectableDates = object : SelectableDates {
                 override fun isSelectableDate(utcTimeMillis: Long): Boolean =

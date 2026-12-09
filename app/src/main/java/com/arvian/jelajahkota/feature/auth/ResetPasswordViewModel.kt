@@ -1,25 +1,32 @@
 package com.arvian.jelajahkota.feature.auth
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.arvian.jelajahkota.core.domain.model.PasswordValidation
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
+import com.arvian.jelajahkota.core.domain.validation.AuthValidator
+import com.arvian.jelajahkota.core.domain.validation.PasswordValidation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class ResetPasswordUiState(
     val email: String = "",
     val newPassword: String = "",
     val confirmPassword: String = "",
     val validation: PasswordValidation = PasswordValidation(),
+    val isMatching: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val isSuccess: Boolean = false
-)
+) {
+    val canSubmit: Boolean
+        get() = validation.isValid && isMatching
+}
 
 class ResetPasswordViewModel(
     private val authRepository: AuthRepository,
@@ -31,11 +38,13 @@ class ResetPasswordViewModel(
 
     fun onNewPasswordChange(password: String) {
         val confirm = _uiState.value.confirmPassword
-        val validation = evaluatePassword(password, confirm)
+        val validation = AuthValidator.evaluatePassword(password)
+        val isMatching = password.isNotEmpty() && password == confirm
         _uiState.update {
             it.copy(
                 newPassword = password,
                 validation = validation,
+                isMatching = isMatching,
                 errorMessage = null
             )
         }
@@ -43,37 +52,26 @@ class ResetPasswordViewModel(
 
     fun onConfirmPasswordChange(confirm: String) {
         val password = _uiState.value.newPassword
-        val validation = evaluatePassword(password, confirm)
+        val isMatching = password.isNotEmpty() && password == confirm
         _uiState.update {
             it.copy(
                 confirmPassword = confirm,
-                validation = validation,
+                isMatching = isMatching,
                 errorMessage = null
             )
         }
     }
 
-    private fun evaluatePassword(password: String, confirm: String): PasswordValidation {
-        val hasMinLength = password.length >= 8
-        val hasUpperAndLower = password.any { it.isUpperCase() } && password.any { it.isLowerCase() }
-        val hasNumber = password.any { it.isDigit() }
-        val hasSymbol = password.any { !it.isLetterOrDigit() }
-        val hasNumberOrSymbol = hasNumber || hasSymbol
-        val isMatching = password.isNotEmpty() && password == confirm
-
-        return PasswordValidation(
-            hasMinLength = hasMinLength,
-            hasUpperAndLower = hasUpperAndLower,
-            hasNumber = hasNumberOrSymbol,
-            hasSymbol = hasNumberOrSymbol,
-            isMatching = isMatching
-        )
-    }
-
     fun submitReset() {
         val state = _uiState.value
-        if (!state.validation.isValid) {
-            _uiState.update { it.copy(errorMessage = "Pastikan seluruh kriteria kata sandi telah terpenuhi.") }
+        if (state.isLoading) return
+        if (!state.canSubmit) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = state.validation.firstErrorMessage
+                        ?: "Pastikan konfirmasi kata sandi cocok."
+                )
+            }
             return
         }
 
@@ -90,6 +88,20 @@ class ResetPasswordViewModel(
                     }
                 }
             )
+        }
+    }
+
+    /**
+     * Ends the temporary recovery session if the user cancels password reset before saving,
+     * preventing an accidental silently-authenticated session.
+     */
+    fun cancelAndSignOut(onCancelled: () -> Unit) {
+        if (_uiState.value.isLoading) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
+            runCatching { authRepository.signOut() }
+            _uiState.update { it.copy(isLoading = false) }
+            onCancelled()
         }
     }
 

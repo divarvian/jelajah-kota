@@ -1,5 +1,8 @@
 package com.arvian.jelajahkota.feature.onboarding
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -24,18 +28,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.arvian.jelajahkota.R
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaLocalImage
 import com.arvian.jelajahkota.core.designsystem.theme.BrandBluePrimary
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
+import com.arvian.jelajahkota.core.designsystem.theme.SplashGradientBottom
+import com.arvian.jelajahkota.core.designsystem.theme.SplashGradientMid
+import com.arvian.jelajahkota.core.designsystem.theme.SplashGradientTop
 import com.arvian.jelajahkota.core.designsystem.theme.White
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -45,24 +53,40 @@ import kotlinx.coroutines.launch
 fun SplashScreen(
     onSplashFinished: () -> Unit,
     modifier: Modifier = Modifier,
-    splashDelayMillis: Long = 1400L
+    splashDelayMillis: Long = 700L
 ) {
     val alphaAnim = remember { Animatable(0f) }
     val scaleAnim = remember { Animatable(0.92f) }
     val currentOnSplashFinished by rememberUpdatedState(onSplashFinished)
+    val view = LocalView.current
+
+    // Force white status-bar icons on top of the dark blue splash scrim.
+    DisposableEffect(view) {
+        val window = view.context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val previousLightStatusBars = controller?.isAppearanceLightStatusBars
+        if (controller != null) {
+            controller.isAppearanceLightStatusBars = false
+        }
+        onDispose {
+            if (controller != null && previousLightStatusBars != null) {
+                controller.isAppearanceLightStatusBars = previousLightStatusBars
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         coroutineScope {
             launch {
                 alphaAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
                 )
             }
             launch {
                 scaleAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
                 )
             }
         }
@@ -88,9 +112,9 @@ fun SplashScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0x66001E45),
-                            Color(0x88002B63),
-                            Color(0xAA001836)
+                            SplashGradientTop,
+                            SplashGradientMid,
+                            SplashGradientBottom
                         )
                     )
                 )
@@ -111,7 +135,9 @@ fun SplashScreen(
                 fontWeight = FontWeight.Bold,
                 fontSize = 40.sp,
                 color = White,
-                letterSpacing = (-0.5).sp
+                letterSpacing = (-0.5).sp,
+                maxLines = 1,
+                softWrap = false
             )
 
             Spacer(modifier = Modifier.width(8.dp))
@@ -123,6 +149,12 @@ fun SplashScreen(
             )
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Preview(name = "Splash Reference 393x852", widthDp = 393, heightDp = 852, showBackground = true)

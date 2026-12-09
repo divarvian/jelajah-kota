@@ -23,9 +23,20 @@ data class ExploreUiState(
     val availableCategories: List<String> = listOf("Semua"),
     val allPlaces: List<Place> = emptyList(),
     val userLocation: UserCoordinates? = null,
+    val isLocationEnabled: Boolean = false,
     val isLoading: Boolean = false,
-    val isRefreshing: Boolean = false
+    val isRefreshing: Boolean = false,
+    val errorMessage: String? = null,
+    val infoMessage: String? = null,
+    val focusSearchToken: Long = 0L,
+    val scrollToTopToken: Long = 0L
 ) {
+    val hasActiveFilters: Boolean
+        get() = searchQuery.isNotBlank() ||
+            !selectedCity.isNullOrBlank() ||
+            !selectedCategory.isNullOrBlank() ||
+            selectedSortOption != ExploreSortOption.POPULAR
+
     val filteredPlaces: List<Place>
         get() {
             var list = allPlaces

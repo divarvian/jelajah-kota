@@ -1,7 +1,6 @@
 package com.arvian.jelajahkota.feature.places.component
 
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,15 +14,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,34 +51,37 @@ fun CitySelectorSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+                .padding(start = 24.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "Jelajahi Berdasarkan Kota",
                 fontFamily = Lato,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
-                color = colorScheme.onBackground
+                color = colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
             )
 
             if (!selectedCityName.isNullOrBlank()) {
-                Text(
-                    text = "Semua Kota",
-                    fontFamily = Lato,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    color = colorScheme.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onClearCity)
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                )
+                TextButton(
+                    onClick = onClearCity,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "Semua Kota",
+                        fontFamily = Lato,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = colorScheme.primary
+                    )
+                }
             }
         }
 
         LazyRow(
+            modifier = Modifier.selectableGroup(),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -87,7 +93,11 @@ fun CitySelectorSection(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onCityClick(city) }
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.Tab,
+                            onClick = { onCityClick(city) }
+                        )
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     Box(
@@ -107,7 +117,7 @@ fun CitySelectorSection(
                         JelajahKotaAsyncImage(
                             imageUrl = city.imageUrl,
                             fallbackResId = city.imageResId,
-                            contentDescription = city.name,
+                            contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
                         )
@@ -118,7 +128,7 @@ fun CitySelectorSection(
                     Text(
                         text = city.name,
                         fontFamily = Lato,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         fontSize = 12.sp,
                         color = if (isSelected) colorScheme.primary else colorScheme.onBackground
                     )

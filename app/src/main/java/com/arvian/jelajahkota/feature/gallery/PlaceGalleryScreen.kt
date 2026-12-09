@@ -1,6 +1,7 @@
 package com.arvian.jelajahkota.feature.gallery
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,13 +24,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,13 +60,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arvian.jelajahkota.R
 import com.arvian.jelajahkota.core.common.media.ImageCompressor
@@ -75,10 +77,14 @@ import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaOutlinedBut
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaUserAvatar
+import com.arvian.jelajahkota.core.designsystem.component.LightboxPhotoItem
+import com.arvian.jelajahkota.core.designsystem.component.PhotoLightboxDialog
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
 import com.arvian.jelajahkota.core.designsystem.theme.White
 import com.arvian.jelajahkota.core.domain.model.VisitorPhoto
+import com.arvian.jelajahkota.navigation.AppSnackbarRequest
+import com.arvian.jelajahkota.navigation.PendingPostAuthAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,28 +101,48 @@ fun PlaceGalleryRoute(
     onNavigateBack: () -> Unit,
     onNavigateToSignIn: () -> Unit,
     onShowMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pendingPostAuthAction: PendingPostAuthAction? = null,
+    onSetPendingPostAuthAction: (PendingPostAuthAction?) -> Unit = {},
+    onConsumePendingPostAuthAction: (PendingPostAuthAction) -> Boolean = { false },
+    onShowSnackbar: (AppSnackbarRequest) -> Unit = { onShowMessage(it.message) }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var pendingUpload by remember { mutableStateOf<PendingUpload?>(null) }
+    var isPreparingPhoto by remember { mutableStateOf(false) }
     var showAuthPrompt by remember { mutableStateOf(false) }
 
+    BackHandler(enabled = uiState.isUploading || isPreparingPhoto) {
+        onShowMessage("Mohon tunggu hingga proses unggah foto selesai.")
+    }
+
     LaunchedEffect(uiState.actionMessage) {
-        val message = uiState.actionMessage
-        if (message != null) {
-            viewModel.consumeActionMessage()
-            onShowMessage(message)
-        }
+        val message = uiState.actionMessage ?: return@LaunchedEffect
+        viewModel.consumeActionMessage()
+        onShowMessage(message)
     }
 
     LaunchedEffect(uiState.errorMessage) {
-        val error = uiState.errorMessage
-        if (error != null && uiState.dialogErrorMessage == null) {
+        val error = uiState.errorMessage ?: return@LaunchedEffect
+        if (uiState.dialogErrorMessage == null && uiState.uploadErrorMessage == null) {
             viewModel.clearError()
-            onShowMessage(error)
+            onShowSnackbar(
+                AppSnackbarRequest(
+                    message = error,
+                    actionLabel = "Coba Lagi",
+                    onAction = viewModel::refresh
+                )
+            )
+        }
+    }
+
+    LaunchedEffect(uiState.uploadSuccess) {
+        if (uiState.uploadSuccess) {
+            pendingUpload = null
+            viewModel.consumeUploadSuccess()
         }
     }
 
@@ -125,29 +151,53 @@ fun PlaceGalleryRoute(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val prepared = withContext(Dispatchers.IO) {
-                    ImageCompressor.prepareFromUri(
-                        contentResolver = context.contentResolver,
-                        uri = uri,
-                        maxDimensionPx = ImageCompressor.GALLERY_MAX_DIMENSION_PX,
-                        targetMaxBytes = ImageCompressor.GALLERY_MAX_BYTES
-                    )
-                }
-                prepared.fold(
-                    onSuccess = { upload ->
-                        pendingUpload = PendingUpload(uri, upload.bytes, upload.mimeType)
-                    },
-                    onFailure = { error ->
-                        viewModel.reportError(error.message ?: "Gagal memproses foto yang dipilih.")
+                isPreparingPhoto = true
+                try {
+                    val prepared = withContext(Dispatchers.IO) {
+                        ImageCompressor.prepareFromUri(
+                            contentResolver = context.contentResolver,
+                            uri = uri,
+                            maxDimensionPx = ImageCompressor.GALLERY_MAX_DIMENSION_PX,
+                            targetMaxBytes = ImageCompressor.GALLERY_MAX_BYTES
+                        )
                     }
-                )
+                    prepared.fold(
+                        onSuccess = { upload ->
+                            viewModel.clearUploadError()
+                            pendingUpload = PendingUpload(uri, upload.bytes, upload.mimeType)
+                        },
+                        onFailure = { error ->
+                            viewModel.reportError(error.message ?: "Gagal memproses foto yang dipilih.")
+                        }
+                    )
+                } finally {
+                    isPreparingPhoto = false
+                }
             }
+        }
+    }
+
+    // Resume Guest's interrupted "Unggah Foto" intent right after signing in.
+    LaunchedEffect(uiState.isLoggedIn, pendingPostAuthAction, uiState.placeId) {
+        if (!uiState.isLoggedIn || uiState.placeId.isBlank()) return@LaunchedEffect
+        val pending = pendingPostAuthAction as? PendingPostAuthAction.OpenUploadPhoto ?: return@LaunchedEffect
+        if (pending.placeId == uiState.placeId && onConsumePendingPostAuthAction(pending)) {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
         }
     }
 
     PlaceGalleryScreen(
         uiState = uiState,
-        onNavigateBack = onNavigateBack,
+        isPreparingPhoto = isPreparingPhoto,
+        onNavigateBack = {
+            if (uiState.isUploading || isPreparingPhoto) {
+                onShowMessage("Mohon tunggu hingga proses unggah foto selesai.")
+            } else {
+                onNavigateBack()
+            }
+        },
         onRefresh = viewModel::refresh,
         onLoadMore = viewModel::loadMore,
         onUploadClick = {
@@ -161,6 +211,7 @@ fun PlaceGalleryRoute(
         },
         onUpdateCaption = viewModel::updateCaption,
         onConsumeEditCaptionSuccess = viewModel::consumeEditCaptionSuccess,
+        onConsumeDeleteSuccess = viewModel::consumeDeleteSuccess,
         onDismissError = viewModel::clearError,
         onDeletePhoto = viewModel::deletePhoto,
         modifier = modifier
@@ -171,6 +222,7 @@ fun PlaceGalleryRoute(
             actionLabel = "mengunggah foto ke galeri pengunjung",
             onConfirmSignIn = {
                 showAuthPrompt = false
+                onSetPendingPostAuthAction(PendingPostAuthAction.OpenUploadPhoto(uiState.placeId))
                 onNavigateToSignIn()
             },
             onDismiss = { showAuthPrompt = false }
@@ -181,9 +233,16 @@ fun PlaceGalleryRoute(
     if (draft != null) {
         UploadCaptionDialog(
             previewUri = draft.previewUri,
-            onDismiss = { pendingUpload = null },
+            isUploading = uiState.isUploading,
+            errorMessage = uiState.uploadErrorMessage,
+            onClearError = viewModel::clearUploadError,
+            onDismiss = {
+                if (!uiState.isUploading) {
+                    viewModel.clearUploadError()
+                    pendingUpload = null
+                }
+            },
             onConfirm = { caption ->
-                pendingUpload = null
                 viewModel.uploadPhoto(
                     bytes = draft.bytes,
                     declaredMimeType = draft.mimeType,
@@ -202,155 +261,193 @@ fun PlaceGalleryScreen(
     onUploadClick: () -> Unit,
     onDeletePhoto: (VisitorPhoto) -> Unit,
     modifier: Modifier = Modifier,
+    isPreparingPhoto: Boolean = false,
     onRefresh: () -> Unit = {},
     onLoadMore: () -> Unit = {},
     onUpdateCaption: (photoId: String, caption: String) -> Unit = { _, _ -> },
     onConsumeEditCaptionSuccess: () -> Unit = {},
+    onConsumeDeleteSuccess: () -> Unit = {},
     onDismissError: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var selectedPhotoId by remember { mutableStateOf<String?>(null) }
-    var photoPendingEdit by remember { mutableStateOf<VisitorPhoto?>(null) }
-    var photoPendingDeletion by remember { mutableStateOf<VisitorPhoto?>(null) }
+    var selectedPhotoId by rememberSaveable { mutableStateOf<String?>(null) }
+    var photoPendingEditId by rememberSaveable { mutableStateOf<String?>(null) }
+    var photoPendingDeletionId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val selectedPhoto = remember(selectedPhotoId, uiState.photos) {
-        selectedPhotoId?.let { id -> uiState.photos.firstOrNull { it.id == id } }
+    val selectedIndex = remember(selectedPhotoId, uiState.photos) {
+        selectedPhotoId?.let { id -> uiState.photos.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+    }
+    val photoPendingEdit = remember(photoPendingEditId, uiState.photos) {
+        photoPendingEditId?.let { id -> uiState.photos.firstOrNull { it.id == id } }
+    }
+    val photoPendingDeletion = remember(photoPendingDeletionId, uiState.photos) {
+        photoPendingDeletionId?.let { id -> uiState.photos.firstOrNull { it.id == id } }
     }
 
     LaunchedEffect(uiState.editCaptionSuccess) {
         if (uiState.editCaptionSuccess) {
-            photoPendingEdit = null
+            photoPendingEditId = null
             onConsumeEditCaptionSuccess()
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = colorScheme.background,
-        topBar = {
-            JelajahKotaTopAppBar(
-                title = if (uiState.placeName.isNotBlank()) "Galeri • ${uiState.placeName}" else stringResource(R.string.gallery_title),
-                onNavigateBack = onNavigateBack
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { if (!uiState.isUploading) onUploadClick() },
-                containerColor = colorScheme.primary,
-                contentColor = colorScheme.onPrimary,
-                icon = {
-                    if (uiState.isUploading) {
-                        CircularProgressIndicator(
-                            color = colorScheme.onPrimary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.AddAPhoto,
-                            contentDescription = stringResource(R.string.gallery_upload)
-                        )
-                    }
-                },
-                text = {
-                    Text(
-                        text = stringResource(if (uiState.isUploading) R.string.gallery_uploading else R.string.gallery_upload),
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            )
+    LaunchedEffect(uiState.deleteSuccess) {
+        if (uiState.deleteSuccess) {
+            if (selectedPhotoId == photoPendingDeletionId) {
+                selectedPhotoId = null
+            }
+            photoPendingDeletionId = null
+            onConsumeDeleteSuccess()
         }
-    ) { innerPadding ->
-        PullToRefreshBox(
-            isRefreshing = uiState.isRefreshing,
-            onRefresh = onRefresh,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            if (uiState.isLoading) {
-                CircularProgressIndicator(
-                    color = colorScheme.primary,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            } else if (uiState.photos.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PhotoLibrary,
-                            contentDescription = null,
-                            tint = colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Belum Ada Foto Pengunjung",
-                        fontFamily = JosefinSans,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp,
-                        color = colorScheme.onBackground,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Jadilah yang pertama membagikan momen terbaikmu di destinasi ini! Foto besar otomatis dioptimalkan sebelum diunggah.",
-                        fontFamily = Lato,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(uiState.photos, key = { it.id }) { photo ->
-                        val isOwner = uiState.currentUser != null && photo.userId == uiState.currentUser.id
-                        VisitorPhotoCard(
-                            photo = photo,
-                            isOwner = isOwner,
-                            onClick = { selectedPhotoId = photo.id },
-                            onDeleteClick = { photoPendingDeletion = photo }
-                        )
-                    }
+    }
 
-                    if (uiState.hasMore) {
-                        item(key = "load_more_photos", span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (uiState.isLoadingMore) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.5.dp,
-                                        color = colorScheme.primary
-                                    )
-                                } else {
-                                    JelajahKotaOutlinedButton(
-                                        text = "Muat Foto Lainnya",
-                                        onClick = onLoadMore
-                                    )
+    val topBarSubtitle = remember(uiState.placeName, uiState.photos.size) {
+        when {
+            uiState.placeName.isNotBlank() && uiState.photos.isNotEmpty() ->
+                "${uiState.placeName} • ${uiState.photos.size} foto"
+            uiState.placeName.isNotBlank() -> uiState.placeName
+            uiState.photos.isNotEmpty() -> "${uiState.photos.size} foto pengunjung"
+            else -> null
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = colorScheme.background,
+            topBar = {
+                JelajahKotaTopAppBar(
+                    title = stringResource(R.string.gallery_title),
+                    subtitle = topBarSubtitle,
+                    onNavigateBack = onNavigateBack
+                )
+            },
+            floatingActionButton = {
+                val busy = uiState.isUploading || isPreparingPhoto
+                ExtendedFloatingActionButton(
+                    onClick = { if (!busy) onUploadClick() },
+                    containerColor = colorScheme.primary,
+                    contentColor = colorScheme.onPrimary,
+                    icon = {
+                        if (busy) {
+                            CircularProgressIndicator(
+                                color = colorScheme.onPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.AddAPhoto,
+                                contentDescription = stringResource(R.string.gallery_upload)
+                            )
+                        }
+                    },
+                    text = {
+                        Text(
+                            text = when {
+                                isPreparingPhoto -> "Memproses..."
+                                uiState.isUploading -> stringResource(R.string.gallery_uploading)
+                                else -> stringResource(R.string.gallery_upload)
+                            },
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                )
+            }
+        ) { innerPadding ->
+            PullToRefreshBox(
+                isRefreshing = uiState.isRefreshing,
+                onRefresh = onRefresh,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (uiState.isLoading) {
+                    CircularProgressIndicator(
+                        color = colorScheme.primary,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                } else if (uiState.photos.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PhotoLibrary,
+                                contentDescription = null,
+                                tint = colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "Belum Ada Foto Pengunjung",
+                            fontFamily = JosefinSans,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp,
+                            color = colorScheme.onBackground,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Jadilah yang pertama membagikan momen terbaikmu di destinasi ini! Foto besar otomatis dioptimalkan sebelum diunggah.",
+                            fontFamily = Lato,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(uiState.photos, key = { it.id }) { photo ->
+                            val isOwner = uiState.currentUser != null && photo.userId == uiState.currentUser.id
+                            VisitorPhotoCard(
+                                photo = photo,
+                                isOwner = isOwner,
+                                onClick = { selectedPhotoId = photo.id },
+                                onDeleteClick = { photoPendingDeletionId = photo.id }
+                            )
+                        }
+
+                        if (uiState.hasMore) {
+                            item(key = "load_more_photos", span = { GridItemSpan(maxLineSpan) }) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (uiState.isLoadingMore) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(24.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = colorScheme.primary
+                                        )
+                                    } else {
+                                        JelajahKotaOutlinedButton(
+                                            text = "Muat Foto Lainnya",
+                                            onClick = onLoadMore
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -358,45 +455,102 @@ fun PlaceGalleryScreen(
                 }
             }
         }
+
+        // Photo compression progress overlay
+        if (isPreparingPhoto) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colorScheme.surface
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.5.dp,
+                            color = colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = "Memproses foto...",
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
     }
 
-    if (selectedPhoto != null) {
-        val isOwner = uiState.currentUser != null && selectedPhoto.userId == uiState.currentUser.id
+    if (selectedIndex != null && uiState.photos.isNotEmpty()) {
+        val currentUserId = uiState.currentUser?.id
+        val lightboxItems = remember(uiState.photos, currentUserId) {
+            uiState.photos.map { photo ->
+                val dateLabel = if (photo.isEdited && photo.createdAtLabel.isNotBlank()) {
+                    "${photo.createdAtLabel} • Diedit"
+                } else {
+                    photo.createdAtLabel.takeIf { it.isNotBlank() }
+                }
+                LightboxPhotoItem(
+                    id = photo.id,
+                    imageUrl = photo.imageUrl,
+                    fallbackResId = photo.fallbackResId,
+                    uploaderName = photo.uploaderName,
+                    uploaderAvatarUrl = photo.uploaderAvatarUrl,
+                    dateLabel = dateLabel,
+                    caption = photo.caption,
+                    isOwnedByCurrentUser = currentUserId != null && photo.userId == currentUserId
+                )
+            }
+        }
+
         PhotoLightboxDialog(
-            photo = selectedPhoto,
-            isOwner = isOwner,
+            items = lightboxItems,
+            initialIndex = selectedIndex,
             onDismiss = { selectedPhotoId = null },
-            onEditCaptionClick = {
+            onEditCaptionClick = { item ->
                 onDismissError()
-                photoPendingEdit = selectedPhoto
+                photoPendingEditId = item.id
             },
-            onDeleteClick = {
-                selectedPhotoId = null
-                photoPendingDeletion = selectedPhoto
+            onDeleteClick = { item ->
+                // Keep Lightbox open behind the confirmation dialog in case the user cancels.
+                photoPendingDeletionId = item.id
             }
         )
     }
 
-    val toEdit = photoPendingEdit
-    if (toEdit != null) {
+    if (photoPendingEdit != null) {
         EditPhotoCaptionDialog(
-            initialCaption = toEdit.caption,
+            initialCaption = photoPendingEdit.caption,
             isSaving = uiState.isSavingCaption,
             errorMessage = uiState.dialogErrorMessage,
+            onClearError = onDismissError,
             onDismiss = {
                 if (!uiState.isSavingCaption) {
                     onDismissError()
-                    photoPendingEdit = null
+                    photoPendingEditId = null
                 }
             },
-            onSave = { caption -> onUpdateCaption(toEdit.id, caption) }
+            onSave = { caption -> onUpdateCaption(photoPendingEdit.id, caption) }
         )
     }
 
-    val toDelete = photoPendingDeletion
-    if (toDelete != null) {
+    if (photoPendingDeletion != null) {
         AlertDialog(
-            onDismissRequest = { photoPendingDeletion = null },
+            onDismissRequest = {
+                if (!uiState.isDeleting) {
+                    photoPendingDeletionId = null
+                }
+            },
             containerColor = colorScheme.surface,
             titleContentColor = colorScheme.onSurface,
             textContentColor = colorScheme.onSurfaceVariant,
@@ -416,13 +570,19 @@ fun PlaceGalleryScreen(
             },
             confirmButton = {
                 TextButton(
-                    onClick = {
-                        onDeletePhoto(toDelete)
-                        photoPendingDeletion = null
-                    }
+                    enabled = !uiState.isDeleting,
+                    onClick = { onDeletePhoto(photoPendingDeletion) }
                 ) {
+                    if (uiState.isDeleting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     Text(
-                        text = stringResource(R.string.action_delete),
+                        text = if (uiState.isDeleting) "Menghapus..." else stringResource(R.string.action_delete),
                         fontFamily = Lato,
                         fontWeight = FontWeight.Bold,
                         color = colorScheme.error
@@ -430,7 +590,10 @@ fun PlaceGalleryScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { photoPendingDeletion = null }) {
+                TextButton(
+                    enabled = !uiState.isDeleting,
+                    onClick = { photoPendingDeletionId = null }
+                ) {
                     Text(
                         text = stringResource(R.string.action_cancel),
                         fontFamily = Lato,
@@ -451,13 +614,12 @@ private fun VisitorPhotoCard(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = colorScheme.surfaceVariant,
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(0.88f)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             JelajahKotaAsyncImage(
@@ -465,6 +627,7 @@ private fun VisitorPhotoCard(
                 fallbackResId = photo.fallbackResId,
                 contentDescription = photo.caption.ifBlank { "Foto oleh ${photo.uploaderName}" },
                 contentScale = ContentScale.Crop,
+                showBrokenIconOnError = true,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -484,8 +647,8 @@ private fun VisitorPhotoCard(
                         JelajahKotaUserAvatar(
                             avatarUrl = photo.uploaderAvatarUrl,
                             fullName = photo.uploaderName,
-                            size = 18.dp,
-                            contentDescription = photo.uploaderName
+                            size = 22.dp,
+                            contentDescription = null
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -517,167 +680,22 @@ private fun VisitorPhotoCard(
                     onClick = onDeleteClick,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
+                        .size(48.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Hapus foto saya",
-                        tint = White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PhotoLightboxDialog(
-    photo: VisitorPhoto,
-    isOwner: Boolean,
-    onDismiss: () -> Unit,
-    onEditCaptionClick: () -> Unit,
-    onDeleteClick: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.94f))
-        ) {
-            JelajahKotaAsyncImage(
-                imageUrl = photo.imageUrl,
-                fallbackResId = photo.fallbackResId,
-                contentDescription = photo.caption.ifBlank { "Foto pengunjung" },
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(vertical = 72.dp, horizontal = 12.dp)
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.End
-            ) {
-                if (isOwner) {
-                    IconButton(
-                        onClick = onEditCaptionClick,
+                    Box(
                         modifier = Modifier
+                            .size(30.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit keterangan foto",
-                            tint = White
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = onDeleteClick,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
+                            .background(Color.Black.copy(alpha = 0.58f)),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Delete,
-                            contentDescription = "Hapus foto",
-                            tint = White
+                            contentDescription = "Hapus foto saya",
+                            tint = White,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Tutup",
-                        tint = White
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        JelajahKotaUserAvatar(
-                            avatarUrl = photo.uploaderAvatarUrl,
-                            fullName = photo.uploaderName,
-                            size = 34.dp,
-                            contentDescription = photo.uploaderName
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = photo.uploaderName,
-                                fontFamily = Lato,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (photo.createdAtLabel.isNotBlank()) {
-                                val meta = if (photo.isEdited) {
-                                    "${photo.createdAtLabel} • Diedit"
-                                } else {
-                                    photo.createdAtLabel
-                                }
-                                Text(
-                                    text = meta,
-                                    fontFamily = Lato,
-                                    fontSize = 11.sp,
-                                    color = White.copy(alpha = 0.75f)
-                                )
-                            }
-                        }
-                    }
-                }
-                if (photo.caption.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = photo.caption,
-                        fontFamily = Lato,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        color = White.copy(alpha = 0.92f)
-                    )
-                } else if (isOwner) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Tambah keterangan foto...",
-                        fontFamily = Lato,
-                        fontSize = 12.sp,
-                        color = White.copy(alpha = 0.65f),
-                        modifier = Modifier.clickable(onClick = onEditCaptionClick)
-                    )
                 }
             }
         }
@@ -689,11 +707,12 @@ private fun EditPhotoCaptionDialog(
     initialCaption: String,
     isSaving: Boolean,
     errorMessage: String?,
+    onClearError: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var caption by remember(initialCaption) { mutableStateOf(initialCaption) }
+    var caption by rememberSaveable(initialCaption) { mutableStateOf(initialCaption) }
 
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -707,10 +726,19 @@ private fun EditPhotoCaptionDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 JelajahKotaTextField(
                     value = caption,
-                    onValueChange = { if (it.length <= VisitorPhoto.MAX_CAPTION_LENGTH) caption = it },
+                    onValueChange = {
+                        if (it.length <= VisitorPhoto.MAX_CAPTION_LENGTH) {
+                            caption = it
+                            onClearError()
+                        }
+                    },
                     label = "Keterangan (opsional)",
                     placeholder = "Ceritakan momen di balik foto ini...",
                     singleLine = false,
@@ -723,7 +751,8 @@ private fun EditPhotoCaptionDialog(
                         text = errorMessage,
                         fontFamily = Lato,
                         fontSize = 12.sp,
-                        color = colorScheme.error
+                        color = colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
@@ -764,14 +793,17 @@ private fun EditPhotoCaptionDialog(
 @Composable
 private fun UploadCaptionDialog(
     previewUri: Uri,
+    isUploading: Boolean,
+    errorMessage: String?,
+    onClearError: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (caption: String) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var caption by remember { mutableStateOf("") }
+    var caption by rememberSaveable { mutableStateOf("") }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isUploading) onDismiss() },
         containerColor = colorScheme.surface,
         titleContentColor = colorScheme.onSurface,
         title = {
@@ -782,7 +814,11 @@ private fun UploadCaptionDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 JelajahKotaAsyncImage(
                     imageUrl = previewUri.toString(),
                     fallbackResId = R.drawable.img_destination_photo,
@@ -796,18 +832,45 @@ private fun UploadCaptionDialog(
                 Spacer(modifier = Modifier.height(14.dp))
                 JelajahKotaTextField(
                     value = caption,
-                    onValueChange = { if (it.length <= VisitorPhoto.MAX_CAPTION_LENGTH) caption = it },
+                    onValueChange = {
+                        if (it.length <= VisitorPhoto.MAX_CAPTION_LENGTH) {
+                            caption = it
+                            onClearError()
+                        }
+                    },
                     label = "Keterangan (opsional)",
                     placeholder = "Ceritakan momen di balik foto ini...",
                     singleLine = false,
+                    enabled = !isUploading,
                     supportingText = "${caption.length}/${VisitorPhoto.MAX_CAPTION_LENGTH}"
                 )
+                if (!errorMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = errorMessage,
+                        fontFamily = Lato,
+                        fontSize = 12.sp,
+                        color = colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(caption) }) {
+            TextButton(
+                enabled = !isUploading,
+                onClick = { onConfirm(caption) }
+            ) {
+                if (isUploading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
                 Text(
-                    text = stringResource(R.string.gallery_upload),
+                    text = if (isUploading) "Mengunggah..." else "Unggah",
                     fontFamily = Lato,
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.primary
@@ -815,7 +878,7 @@ private fun UploadCaptionDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(enabled = !isUploading, onClick = onDismiss) {
                 Text(
                     text = stringResource(R.string.action_cancel),
                     fontFamily = Lato,

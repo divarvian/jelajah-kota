@@ -1,7 +1,7 @@
 package com.arvian.jelajahkota.feature.auth
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,7 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,8 +28,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -41,9 +48,9 @@ import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaOutlinedBut
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPasswordTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
+import com.arvian.jelajahkota.core.designsystem.component.PasswordStrengthChecklist
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
-import com.arvian.jelajahkota.core.designsystem.theme.SuccessGreen
 
 @Composable
 fun ResetPasswordRoute(
@@ -61,12 +68,18 @@ fun ResetPasswordRoute(
         }
     }
 
+    val handleCancel: () -> Unit = {
+        viewModel.cancelAndSignOut(onCancelled = onNavigateBack)
+    }
+
+    BackHandler(enabled = !uiState.isLoading, onBack = handleCancel)
+
     ResetPasswordScreen(
         uiState = uiState,
         onNewPasswordChange = viewModel::onNewPasswordChange,
         onConfirmPasswordChange = viewModel::onConfirmPasswordChange,
         onSubmitClick = viewModel::submitReset,
-        onNavigateBack = onNavigateBack,
+        onNavigateBack = handleCancel,
         modifier = modifier
     )
 }
@@ -81,6 +94,7 @@ fun ResetPasswordScreen(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val confirmFocusRequester = remember { FocusRequester() }
 
     Column(
         modifier = modifier
@@ -88,7 +102,7 @@ fun ResetPasswordScreen(
             .background(colorScheme.background)
     ) {
         JelajahKotaTopAppBar(
-            onNavigateBack = onNavigateBack
+            onNavigateBack = { if (!uiState.isLoading) onNavigateBack() }
         )
 
         Column(
@@ -111,27 +125,32 @@ fun ResetPasswordScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ValidationItem(
-                    text = "Minimal 8 karakter.",
-                    isSatisfied = uiState.validation.hasMinLength
-                )
-                ValidationItem(
-                    text = "Mengandung huruf kapital dan huruf kecil.",
-                    isSatisfied = uiState.validation.hasUpperAndLower
-                )
-                ValidationItem(
-                    text = "Mengandung angka.",
-                    isSatisfied = uiState.validation.hasNumber
-                )
-                ValidationItem(
-                    text = "Mengandung simbol khusus (!@#\$%...).",
-                    isSatisfied = uiState.validation.hasSymbol
-                )
-                if (uiState.confirmPassword.isNotEmpty()) {
-                    ValidationItem(
+            PasswordStrengthChecklist(validation = uiState.validation)
+
+            if (uiState.confirmPassword.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                val satisfiedColor = colorScheme.tertiary
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {
+                            stateDescription = if (uiState.isMatching) "Cocok" else "Belum cocok"
+                        }
+                ) {
+                    Icon(
+                        imageVector = if (uiState.isMatching) Icons.Default.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (uiState.isMatching) satisfiedColor else colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
                         text = "Konfirmasi kata sandi cocok.",
-                        isSatisfied = uiState.validation.isMatching
+                        fontFamily = Lato,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 12.sp,
+                        color = if (uiState.isMatching) satisfiedColor else colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -143,9 +162,13 @@ fun ResetPasswordScreen(
                 onValueChange = onNewPasswordChange,
                 label = "Kata Sandi Baru",
                 placeholder = "Masukkan kata sandi baru",
+                enabled = !uiState.isLoading,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { confirmFocusRequester.requestFocus() }
                 )
             )
 
@@ -156,12 +179,14 @@ fun ResetPasswordScreen(
                 onValueChange = onConfirmPasswordChange,
                 label = "Konfirmasi Kata Sandi",
                 placeholder = "Konfirmasi kata sandi baru",
+                enabled = !uiState.isLoading,
+                modifier = Modifier.focusRequester(confirmFocusRequester),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done
                 ),
                 keyboardActions = KeyboardActions(
-                    onDone = { onSubmitClick() }
+                    onDone = { if (!uiState.isLoading && uiState.canSubmit) onSubmitClick() }
                 )
             )
 
@@ -172,7 +197,8 @@ fun ResetPasswordScreen(
                     fontFamily = Lato,
                     fontWeight = FontWeight.Normal,
                     fontSize = 12.sp,
-                    color = colorScheme.error
+                    color = colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
 
@@ -191,7 +217,7 @@ fun ResetPasswordScreen(
                 JelajahKotaPrimaryButton(
                     text = "Simpan Kata Sandi",
                     onClick = onSubmitClick,
-                    enabled = uiState.validation.isValid
+                    enabled = uiState.canSubmit
                 )
             }
 
@@ -199,37 +225,12 @@ fun ResetPasswordScreen(
 
             JelajahKotaOutlinedButton(
                 text = "Batalkan",
-                onClick = onNavigateBack
+                onClick = onNavigateBack,
+                enabled = !uiState.isLoading
             )
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
-    }
-}
-
-@Composable
-private fun ValidationItem(
-    text: String,
-    isSatisfied: Boolean
-) {
-    val colorScheme = MaterialTheme.colorScheme
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Icon(
-            imageVector = if (isSatisfied) Icons.Default.CheckCircle else Icons.Outlined.Circle,
-            contentDescription = null,
-            tint = if (isSatisfied) SuccessGreen else colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = text,
-            fontFamily = Lato,
-            fontWeight = FontWeight.Normal,
-            fontSize = 13.sp,
-            color = if (isSatisfied) SuccessGreen else colorScheme.onSurfaceVariant
-        )
     }
 }
 

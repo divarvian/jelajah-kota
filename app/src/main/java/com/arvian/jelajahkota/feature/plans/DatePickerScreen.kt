@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,12 +31,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arvian.jelajahkota.core.common.date.IndonesianDateFormatter
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
@@ -85,6 +91,7 @@ fun DatePickerScreen(
     val daysInMonth = displayedMonth.lengthOfMonth()
     val offset = firstDayOfMonth.dayOfWeek.value - 1
     val totalRows = ceil((offset + daysInMonth) / 7.0).toInt()
+    val isMultiDayRange = uiState.startDate != uiState.endDate
 
     Column(
         modifier = modifier
@@ -93,6 +100,7 @@ fun DatePickerScreen(
     ) {
         JelajahKotaTopAppBar(
             title = "Pilih Tanggal",
+            subtitle = uiState.selectedPlace?.name?.takeIf { it.isNotBlank() },
             onNavigateBack = onNavigateBack
         )
 
@@ -103,7 +111,7 @@ fun DatePickerScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 8.dp)
         ) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -122,30 +130,34 @@ fun DatePickerScreen(
                     IconButton(
                         onClick = onPreviousMonth,
                         enabled = uiState.canNavigatePreviousMonth,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Bulan Sebelumnya",
-                            tint = if (uiState.canNavigatePreviousMonth) colorScheme.onBackground else colorScheme.outlineVariant,
-                            modifier = Modifier.size(18.dp)
+                            tint = if (uiState.canNavigatePreviousMonth) {
+                                colorScheme.onBackground
+                            } else {
+                                colorScheme.onSurface.copy(alpha = 0.30f)
+                            },
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     IconButton(
                         onClick = onNextMonth,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = "Bulan Berikutnya",
                             tint = colorScheme.onBackground,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             val dayHeaders = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -163,14 +175,14 @@ fun DatePickerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             for (row in 0 until totalRows) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 3.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     for (col in 0 until 7) {
                         val cellIndex = row * 7 + col
@@ -179,44 +191,97 @@ fun DatePickerScreen(
                         if (dayNumber in 1..daysInMonth) {
                             val date = displayedMonth.atDay(dayNumber)
                             val isPast = date.isBefore(uiState.minSelectableDate)
+                            val isToday = date == uiState.minSelectableDate
                             val isStart = date == uiState.startDate
                             val isEnd = date == uiState.endDate
                             val inRange = date.isAfter(uiState.startDate) && date.isBefore(uiState.endDate)
                             val isBoundary = isStart || isEnd
 
+                            val daySemanticLabel = buildString {
+                                append(IndonesianDateFormatter.dayMonthYear(date))
+                                when {
+                                    isStart && isEnd -> append(", tanggal terpilih")
+                                    isStart -> append(", tanggal mulai")
+                                    isEnd -> append(", tanggal selesai")
+                                    inRange -> append(", dalam rentang terpilih")
+                                    isPast -> append(", tidak tersedia")
+                                    isToday -> append(", hari ini")
+                                }
+                            }
+
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp)
-                                    .then(
-                                        if (inRange) Modifier.background(colorScheme.primaryContainer)
-                                        else Modifier
-                                    )
-                                    .then(
-                                        if (isBoundary) {
-                                            Modifier
-                                                .clip(CircleShape)
-                                                .background(colorScheme.primary)
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
-                                    .clickable(enabled = !isPast) { onDateSelected(date) },
+                                    .height(48.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = dayNumber.toString(),
-                                    fontFamily = Lato,
-                                    fontWeight = if (isBoundary || inRange) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 15.sp,
-                                    color = when {
-                                        isPast -> colorScheme.outlineVariant
-                                        isBoundary -> colorScheme.onPrimary
-                                        inRange -> colorScheme.onPrimaryContainer
-                                        col >= 5 -> colorScheme.error
-                                        else -> colorScheme.onBackground
+                                // Range highlight connector strip behind the circular day badge
+                                if (isMultiDayRange && (inRange || isStart || isEnd)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(40.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .background(
+                                                    if (inRange || isEnd) colorScheme.primaryContainer
+                                                    else colorScheme.background.copy(alpha = 0f)
+                                                )
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .background(
+                                                    if (inRange || isStart) colorScheme.primaryContainer
+                                                    else colorScheme.background.copy(alpha = 0f)
+                                                )
+                                        )
                                     }
-                                )
+                                }
+
+                                // Precision 1:1 circular day button with bounded circular ripple
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .then(
+                                            if (isBoundary) {
+                                                Modifier.background(colorScheme.primary)
+                                            } else if (isToday) {
+                                                Modifier.border(1.5.dp, colorScheme.primary, CircleShape)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clickable(
+                                            enabled = !isPast,
+                                            role = Role.Button,
+                                            onClick = { onDateSelected(date) }
+                                        )
+                                        .semantics {
+                                            contentDescription = daySemanticLabel
+                                            selected = isBoundary || inRange
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = dayNumber.toString(),
+                                        fontFamily = Lato,
+                                        fontWeight = if (isBoundary || inRange || isToday) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 15.sp,
+                                        color = when {
+                                            isPast -> colorScheme.onSurface.copy(alpha = 0.38f)
+                                            isBoundary -> colorScheme.onPrimary
+                                            inRange -> colorScheme.onPrimaryContainer
+                                            col >= 5 -> colorScheme.error
+                                            else -> colorScheme.onBackground
+                                        }
+                                    )
+                                }
                             }
                         } else {
                             Spacer(modifier = Modifier.weight(1f))
@@ -225,7 +290,7 @@ fun DatePickerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
             Box(
                 modifier = Modifier
@@ -233,11 +298,11 @@ fun DatePickerScreen(
                     .clip(RoundedCornerShape(20.dp))
                     .border(1.dp, colorScheme.primary, RoundedCornerShape(20.dp))
                     .background(colorScheme.surfaceVariant)
-                    .padding(20.dp)
+                    .padding(18.dp)
             ) {
                 Column {
                     Text(
-                        text = "Rentang Tanggal Dipilih",
+                        text = "Tanggal Kunjungan Dipilih",
                         fontFamily = Lato,
                         fontWeight = FontWeight.Normal,
                         fontSize = 13.sp,
@@ -253,15 +318,16 @@ fun DatePickerScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Ketuk tanggal mulai lalu ketuk tanggal selesai untuk memilih rentang.",
+                        text = "Ketuk satu tanggal untuk kunjungan 1 hari, atau ketuk tanggal kedua untuk memilih rentang beberapa hari.",
                         fontFamily = Lato,
                         fontSize = 11.sp,
+                        lineHeight = 16.sp,
                         color = colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             JelajahKotaPrimaryButton(
                 text = "Lanjutkan ke Konfirmasi Rencana",

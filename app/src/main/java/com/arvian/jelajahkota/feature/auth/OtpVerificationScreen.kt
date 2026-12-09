@@ -1,9 +1,9 @@
 package com.arvian.jelajahkota.feature.auth
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,11 +16,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -77,7 +81,7 @@ fun OtpVerificationScreen(
             .background(colorScheme.background)
     ) {
         JelajahKotaTopAppBar(
-            onNavigateBack = onNavigateBack
+            onNavigateBack = { if (!uiState.isLoading) onNavigateBack() }
         )
 
         Column(
@@ -109,39 +113,64 @@ fun OtpVerificationScreen(
                 color = colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
-            Text(
-                text = "Ganti Email",
-                fontFamily = Lato,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = colorScheme.primary,
-                modifier = Modifier
-                    .clickable(onClick = onNavigateBack)
-                    .padding(vertical = 4.dp)
-            )
+            TextButton(
+                onClick = onNavigateBack,
+                enabled = !uiState.isLoading,
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Ganti Email",
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = colorScheme.primary
+                )
+            }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             JelajahKotaOtpInput(
                 otpValues = uiState.otpValues,
                 onOtpChange = onDigitChange,
                 length = OtpVerificationUiState.OTP_LENGTH,
+                enabled = !uiState.isLoading,
+                onDone = {
+                    if (uiState.isComplete && !uiState.isLoading) {
+                        onVerifyClick()
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = if (uiState.canResend) "Anda dapat mengirim ulang kode sekarang" else "Kirim ulang dalam ${uiState.timerFormatted}",
+                text = if (uiState.canResend) {
+                    "Anda dapat mengirim ulang kode sekarang"
+                } else {
+                    "Kirim ulang dalam ${uiState.timerFormatted}"
+                },
                 fontFamily = Lato,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
                 color = if (uiState.canResend) colorScheme.primary else colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            if (uiState.infoMessage != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = uiState.infoMessage,
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = colorScheme.tertiary,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                )
+            }
 
             if (uiState.errorMessage != null) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -150,7 +179,8 @@ fun OtpVerificationScreen(
                     fontFamily = Lato,
                     fontWeight = FontWeight.Normal,
                     fontSize = 12.sp,
-                    color = colorScheme.error
+                    color = colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
 
@@ -168,17 +198,20 @@ fun OtpVerificationScreen(
             } else {
                 JelajahKotaPrimaryButton(
                     text = "Verifikasi Kode",
-                    onClick = onVerifyClick
+                    onClick = onVerifyClick,
+                    enabled = !uiState.isResending
                 )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
             JelajahKotaOutlinedButton(
-                text = "Kirim Ulang Kode",
+                text = if (uiState.isResending) "Mengirim Ulang..." else "Kirim Ulang Kode",
                 onClick = onResendClick,
-                enabled = uiState.canResend
+                enabled = uiState.canResend && !uiState.isResending && !uiState.isLoading
             )
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

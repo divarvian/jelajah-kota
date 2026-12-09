@@ -30,6 +30,10 @@ class ExploreViewModel(
     private val cachedPlaces = placesRepository.getCachedPlaces()
     private val cachedCities = placesRepository.getCachedCityDestinations()
     private val cachedCategories = placesRepository.getCachedCategories()
+    private val initialLocationEnabled = preferencesRepository?.cachedAppSettings()?.locationEnabled ?: false
+
+    @Volatile
+    private var isLocationPreferenceEnabled: Boolean = initialLocationEnabled
 
     private val _uiState = MutableStateFlow(
         ExploreUiState(
@@ -39,7 +43,8 @@ class ExploreViewModel(
             allPlaces = cachedPlaces,
             availableCities = buildCityOptions(cachedCities.map { it.name }, cachedPlaces),
             availableCategories = buildCategoryOptions(cachedCategories.map { it.name }, cachedPlaces),
-            userLocation = locationProvider.userLocation.value,
+            userLocation = if (initialLocationEnabled) locationProvider.userLocation.value else null,
+            isLocationEnabled = initialLocationEnabled,
             isLoading = cachedPlaces.isEmpty()
         )
     )
@@ -55,21 +60,28 @@ class ExploreViewModel(
                 _uiState.update { it.copy(isLoading = true) }
             }
             val locationEnabledFlow = preferencesRepository?.observeAppSettings()?.map { it.locationEnabled }
-                ?: flowOf(true)
+                ?: flowOf(false)
 
             combine(
-                placesRepository.getPlaces(),
-                placesRepository.getCityDestinations(),
-                placesRepository.getCategories(),
-                combine(locationProvider.userLocation, locationEnabledFlow) { coords, enabled ->
-                    if (enabled) coords else null
-                }
-            ) { places, cities, categories, coords ->
+                combine(
+                    placesRepository.getPlaces(),
+                    placesRepository.getCityDestinations(),
+                    placesRepository.getCategories()
+                ) { places, cities, categories -> Triple(places, cities, categories) },
+                combine(
+                    locationProvider.userLocation,
+                    locationEnabledFlow,
+                    placesRepository.hasCompletedInitialSync()
+                ) { coords, enabled, syncDone -> Triple(coords, enabled, syncDone) }
+            ) { (places, cities, categories), (coords, enabled, syncDone) ->
+                isLocationPreferenceEnabled = enabled
                 ExploreSnapshot(
                     places = places,
                     cities = buildCityOptions(cities.map { it.name }, places),
                     categories = buildCategoryOptions(categories.map { it.name }, places),
-                    userLocation = coords
+                    userLocation = if (enabled) coords else null,
+                    isLocationEnabled = enabled,
+                    isInitialSyncCompleted = syncDone
                 )
             }.collect { snapshot ->
                 _uiState.update { current ->
@@ -78,7 +90,8 @@ class ExploreViewModel(
                         availableCities = snapshot.cities,
                         availableCategories = snapshot.categories,
                         userLocation = snapshot.userLocation,
-                        isLoading = false
+                        isLocationEnabled = snapshot.isLocationEnabled,
+                        isLoading = !snapshot.isInitialSyncCompleted && snapshot.places.isEmpty()
                     )
                 }
             }
@@ -88,34 +101,63 @@ class ExploreViewModel(
     fun applyExternalFilter(
         query: String = "",
         city: String? = null,
-        category: String? = null
+        category: String? = null,
+        sortOptionName: String? = null,
+        autoFocusSearch: Boolean = false
     ) {
+        val parsedSort = sortOptionName?.let { name ->
+            runCatching { ExploreSortOption.valueOf(name) }.getOrNull()
+        }
+        val needsLocationWarning = parsedSort == ExploreSortOption.NEAREST &&
+            (!isLocationPreferenceEnabled || !locationProvider.hasLocationPermission())
+        if (parsedSort == ExploreSortOption.NEAREST && isLocationPreferenceEnabled && locationProvider.hasLocationPermission()) {
+            locationProvider.refreshLocation()
+        }
         _uiState.update { current ->
             current.copy(
                 searchQuery = query,
                 selectedCity = city?.takeIf { it.isNotBlank() && it != "Semua" },
-                selectedCategory = category?.takeIf { it.isNotBlank() && it != "Semua" }
+                selectedCategory = category?.takeIf { it.isNotBlank() && it != "Semua" },
+                selectedSortOption = if (needsLocationWarning) ExploreSortOption.POPULAR else (parsedSort ?: current.selectedSortOption),
+                infoMessage = if (needsLocationWarning) {
+                    "Aktifkan Akses Lokasi di Pengaturan untuk mengurutkan berdasarkan jarak terdekat."
+                } else {
+                    current.infoMessage
+                },
+                focusSearchToken = if (autoFocusSearch) current.focusSearchToken + 1L else current.focusSearchToken,
+                scrollToTopToken = current.scrollToTopToken + 1L
             )
         }
     }
 
     fun hasLocationPermission(): Boolean = locationProvider.hasLocationPermission()
 
+    fun isLocationPreferenceEnabled(): Boolean = isLocationPreferenceEnabled
+
     fun onLocationPermissionGrantedForNearest() {
         viewModelScope.launch {
+            isLocationPreferenceEnabled = true
             preferencesRepository?.setLocationEnabled(true)
             locationProvider.refreshLocation()
-            _uiState.update { it.copy(selectedSortOption = ExploreSortOption.NEAREST) }
+            _uiState.update { it.copy(selectedSortOption = ExploreSortOption.NEAREST, isLocationEnabled = true) }
         }
     }
 
     fun onRefresh() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true) }
+            _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
             try {
-                placesRepository.refresh()
-                if (locationProvider.hasLocationPermission()) {
+                val result = placesRepository.refresh()
+                if (isLocationPreferenceEnabled && locationProvider.hasLocationPermission()) {
                     locationProvider.refreshLocation()
+                }
+                result.onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = error.message
+                                ?: "Gagal memperbarui destinasi. Periksa koneksi internet Anda."
+                        )
+                    }
                 }
             } finally {
                 _uiState.update { it.copy(isRefreshing = false) }
@@ -130,22 +172,32 @@ class ExploreViewModel(
     fun onCitySelected(city: String?) {
         _uiState.update {
             val nextCity = if (it.selectedCity == city || city == "Semua") null else city
-            it.copy(selectedCity = nextCity)
+            it.copy(selectedCity = nextCity, scrollToTopToken = it.scrollToTopToken + 1L)
         }
     }
 
     fun onCategorySelected(category: String?) {
         _uiState.update {
             val nextCat = if (it.selectedCategory == category || category == "Semua") null else category
-            it.copy(selectedCategory = nextCat)
+            it.copy(selectedCategory = nextCat, scrollToTopToken = it.scrollToTopToken + 1L)
         }
     }
 
     fun onSortOptionSelected(sortOption: ExploreSortOption) {
-        if (sortOption == ExploreSortOption.NEAREST && locationProvider.hasLocationPermission()) {
+        if (sortOption == ExploreSortOption.NEAREST) {
+            if (!isLocationPreferenceEnabled || !locationProvider.hasLocationPermission()) {
+                _uiState.update {
+                    it.copy(
+                        infoMessage = "Aktifkan Akses Lokasi di Pengaturan untuk mengurutkan berdasarkan jarak terdekat."
+                    )
+                }
+                return
+            }
             locationProvider.refreshLocation()
         }
-        _uiState.update { it.copy(selectedSortOption = sortOption) }
+        _uiState.update {
+            it.copy(selectedSortOption = sortOption, scrollToTopToken = it.scrollToTopToken + 1L)
+        }
     }
 
     fun onToggleView(isGrid: Boolean) {
@@ -158,9 +210,18 @@ class ExploreViewModel(
                 searchQuery = "",
                 selectedCity = null,
                 selectedCategory = null,
-                selectedSortOption = ExploreSortOption.POPULAR
+                selectedSortOption = ExploreSortOption.POPULAR,
+                scrollToTopToken = it.scrollToTopToken + 1L
             )
         }
+    }
+
+    fun consumeErrorMessage() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun consumeInfoMessage() {
+        _uiState.update { it.copy(infoMessage = null) }
     }
 
     private fun buildCityOptions(
@@ -193,7 +254,9 @@ class ExploreViewModel(
         val places: List<Place>,
         val cities: List<String>,
         val categories: List<String>,
-        val userLocation: UserCoordinates?
+        val userLocation: UserCoordinates?,
+        val isLocationEnabled: Boolean,
+        val isInitialSyncCompleted: Boolean
     )
 
     class Factory(

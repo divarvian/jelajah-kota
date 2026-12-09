@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.arvian.jelajahkota.core.common.date.IndonesianDateFormatter
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
 import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
@@ -16,9 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.Month
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 
@@ -30,14 +29,15 @@ enum class PlanFilterTab(val label: String) {
 @Immutable
 data class PlansUiState(
     val selectedPlace: Place? = null,
+    val availablePlaces: List<Place> = emptyList(),
     val savedPlans: List<VisitPlan> = emptyList(),
     val selectedFilter: PlanFilterTab = PlanFilterTab.UPCOMING,
     val isLoggedIn: Boolean = true,
     val minSelectableDate: LocalDate = LocalDate.now(),
     val displayedMonth: YearMonth = YearMonth.now(),
     val startDate: LocalDate = LocalDate.now(),
-    val endDate: LocalDate = LocalDate.now().plusDays(2),
-    val visitorCount: Int = 2,
+    val endDate: LocalDate = LocalDate.now(),
+    val visitorCount: Int = 1,
     val notes: String = "",
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -87,79 +87,47 @@ data class PlansUiState(
         get() = "${IndonesianDateFormatter.dayOfWeekShort(endDate.dayOfWeek)}, ${IndonesianDateFormatter.dayMonthYear(endDate)}"
 }
 
-object IndonesianDateFormatter {
-    fun dayOfWeekShort(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
-        DayOfWeek.MONDAY -> "Sen"
-        DayOfWeek.TUESDAY -> "Sel"
-        DayOfWeek.WEDNESDAY -> "Rab"
-        DayOfWeek.THURSDAY -> "Kam"
-        DayOfWeek.FRIDAY -> "Jum"
-        DayOfWeek.SATURDAY -> "Sab"
-        DayOfWeek.SUNDAY -> "Min"
-    }
-
-    fun monthShort(month: Month): String = when (month) {
-        Month.JANUARY -> "Jan"
-        Month.FEBRUARY -> "Feb"
-        Month.MARCH -> "Mar"
-        Month.APRIL -> "Apr"
-        Month.MAY -> "Mei"
-        Month.JUNE -> "Jun"
-        Month.JULY -> "Jul"
-        Month.AUGUST -> "Agu"
-        Month.SEPTEMBER -> "Sep"
-        Month.OCTOBER -> "Okt"
-        Month.NOVEMBER -> "Nov"
-        Month.DECEMBER -> "Des"
-    }
-
-    fun monthFull(month: Month): String = when (month) {
-        Month.JANUARY -> "Januari"
-        Month.FEBRUARY -> "Februari"
-        Month.MARCH -> "Maret"
-        Month.APRIL -> "April"
-        Month.MAY -> "Mei"
-        Month.JUNE -> "Juni"
-        Month.JULY -> "Juli"
-        Month.AUGUST -> "Agustus"
-        Month.SEPTEMBER -> "September"
-        Month.OCTOBER -> "Oktober"
-        Month.NOVEMBER -> "November"
-        Month.DECEMBER -> "Desember"
-    }
-
-    fun dayMonth(date: LocalDate): String = "${date.dayOfMonth} ${monthShort(date.month)}"
-
-    fun dayMonthYear(date: LocalDate): String = "${date.dayOfMonth} ${monthShort(date.month)} ${date.year}"
-}
-
 class PlansViewModel(
     private val plansRepository: PlansRepository,
     private val placesRepository: PlacesRepository,
     private val placeId: String? = null,
     initialStartEpochDay: Long? = null,
     initialEndEpochDay: Long? = null,
+    initialVisitorCount: Int = 1,
+    initialNotes: String = "",
     today: LocalDate = LocalDate.now(),
     private val authRepository: AuthRepository? = null
 ) : ViewModel() {
 
-    private val initialStart = initialStartEpochDay?.let(LocalDate::ofEpochDay) ?: today
+    private val initialStart = initialStartEpochDay?.let(LocalDate::ofEpochDay)?.takeIf { !it.isBefore(today) } ?: today
     private val initialEnd = initialEndEpochDay?.let(LocalDate::ofEpochDay)?.takeIf { !it.isBefore(initialStart) }
-        ?: initialStart.plusDays(2)
+        ?: initialStart
 
     private val initialPlace = placeId?.let(placesRepository::getCachedPlaceById)
+    private val initialLoggedIn = authRepository?.let { it.currentUserSnapshot() != null } ?: true
 
     private val _uiState = MutableStateFlow(
         PlansUiState(
             selectedPlace = initialPlace,
+            availablePlaces = placesRepository.getCachedPlaces(),
+            isLoggedIn = initialLoggedIn,
             minSelectableDate = today,
             displayedMonth = YearMonth.from(initialStart),
             startDate = initialStart,
             endDate = initialEnd,
+            visitorCount = initialVisitorCount.coerceIn(VisitPlan.MIN_VISITORS, VisitPlan.MAX_VISITORS),
+            notes = initialNotes.take(VisitPlan.MAX_NOTES_LENGTH),
             isLoading = !placeId.isNullOrBlank() && initialPlace == null
         )
     )
     val uiState: StateFlow<PlansUiState> = _uiState.asStateFlow()
+
+    /**
+     * Tracks two-step calendar range selection cleanly even when default startDate == endDate:
+     * First tap always anchors startDate (1-day selection) and sets awaitingRangeEnd = true;
+     * second tap on/after startDate extends endDate and resets awaitingRangeEnd = false.
+     */
+    private var awaitingRangeEnd: Boolean = false
 
     init {
         loadData()
@@ -186,13 +154,30 @@ class PlansViewModel(
                 }
             }
 
-            if (!placeId.isNullOrBlank()) {
-                launch {
-                    placesRepository.getPlaceById(placeId).collect { place ->
-                        _uiState.update { it.copy(selectedPlace = place, isLoading = false) }
+            launch {
+                placesRepository.getPlaces().collect { places ->
+                    _uiState.update { current ->
+                        val resolvedSelected = if (!placeId.isNullOrBlank()) {
+                            places.firstOrNull { it.id == placeId } ?: current.selectedPlace
+                        } else {
+                            current.selectedPlace
+                        }
+                        current.copy(
+                            availablePlaces = places,
+                            selectedPlace = resolvedSelected,
+                            isLoading = if (!placeId.isNullOrBlank() && resolvedSelected != null) false else current.isLoading
+                        )
                     }
                 }
             }
+        }
+    }
+
+    fun refreshTodayDate() {
+        val now = LocalDate.now()
+        _uiState.update { current ->
+            if (current.minSelectableDate == now) current
+            else current.copy(minSelectableDate = now)
         }
     }
 
@@ -203,9 +188,19 @@ class PlansViewModel(
     fun refresh() {
         if (_uiState.value.isRefreshing) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true) }
+            _uiState.update {
+                it.copy(isRefreshing = true, minSelectableDate = LocalDate.now(), errorMessage = null)
+            }
             try {
-                plansRepository.refresh()
+                val result = plansRepository.refresh()
+                result.onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = error.message
+                                ?: "Gagal memperbarui rencana kunjungan. Periksa koneksi internet Anda."
+                        )
+                    }
+                }
             } finally {
                 _uiState.update { it.copy(isRefreshing = false) }
             }
@@ -230,7 +225,8 @@ class PlansViewModel(
             if (date.isBefore(current.minSelectableDate)) {
                 return@update current
             }
-            if (current.startDate != current.endDate || date.isBefore(current.startDate)) {
+            if (!awaitingRangeEnd || date.isBefore(current.startDate)) {
+                awaitingRangeEnd = true
                 current.copy(
                     startDate = date,
                     endDate = date,
@@ -238,6 +234,7 @@ class PlansViewModel(
                     errorMessage = null
                 )
             } else {
+                awaitingRangeEnd = false
                 current.copy(
                     endDate = date,
                     errorMessage = null
@@ -248,6 +245,7 @@ class PlansViewModel(
 
     fun selectDateRange(start: LocalDate, end: LocalDate) {
         val validEnd = if (end.isBefore(start)) start else end
+        awaitingRangeEnd = false
         _uiState.update {
             it.copy(
                 startDate = start,
@@ -279,12 +277,25 @@ class PlansViewModel(
         visitorCount: Int,
         notes: String
     ) {
+        if (_uiState.value.isSaving) return
         if (endEpochDay < startEpochDay) {
             _uiState.update {
                 it.copy(dialogErrorMessage = "Tanggal selesai tidak boleh sebelum tanggal mulai.")
             }
             return
         }
+        val todayEpoch = _uiState.value.minSelectableDate.toEpochDay()
+        val existingPlan = _uiState.value.savedPlans.firstOrNull { it.id == planId }
+        val isKeepingOriginalHistoricalDate = existingPlan != null &&
+            existingPlan.startEpochDay == startEpochDay &&
+            existingPlan.endEpochDay == endEpochDay
+        if (startEpochDay < todayEpoch && !isKeepingOriginalHistoricalDate) {
+            _uiState.update {
+                it.copy(dialogErrorMessage = "Tanggal mulai kunjungan tidak boleh di masa lalu.")
+            }
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, dialogErrorMessage = null, errorMessage = null) }
             val result = plansRepository.updatePlan(
@@ -320,6 +331,7 @@ class PlansViewModel(
     }
 
     fun deletePlan(planId: String) {
+        if (_uiState.value.isSaving) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             val result = plansRepository.deletePlan(planId)
@@ -346,9 +358,14 @@ class PlansViewModel(
 
     fun confirmPlan() {
         val state = _uiState.value
+        if (state.isSaving) return
         val place = state.selectedPlace
         if (place == null) {
             _uiState.update { it.copy(errorMessage = "Destinasi belum siap. Coba lagi.") }
+            return
+        }
+        if (state.startDate.isBefore(state.minSelectableDate)) {
+            _uiState.update { it.copy(errorMessage = "Tanggal mulai kunjungan tidak boleh di masa lalu.") }
             return
         }
 
@@ -396,6 +413,10 @@ class PlansViewModel(
         _uiState.update { it.copy(actionMessage = null) }
     }
 
+    fun clearDialogError() {
+        _uiState.update { it.copy(dialogErrorMessage = null) }
+    }
+
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null, dialogErrorMessage = null) }
     }
@@ -406,6 +427,8 @@ class PlansViewModel(
         private val placeId: String? = null,
         private val initialStartEpochDay: Long? = null,
         private val initialEndEpochDay: Long? = null,
+        private val initialVisitorCount: Int = 1,
+        private val initialNotes: String = "",
         private val authRepository: AuthRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -416,6 +439,8 @@ class PlansViewModel(
                 placeId = placeId,
                 initialStartEpochDay = initialStartEpochDay,
                 initialEndEpochDay = initialEndEpochDay,
+                initialVisitorCount = initialVisitorCount,
+                initialNotes = initialNotes,
                 authRepository = authRepository
             ) as T
         }

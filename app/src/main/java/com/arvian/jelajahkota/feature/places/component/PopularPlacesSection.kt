@@ -19,12 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NorthEast
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,12 +36,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arvian.jelajahkota.core.common.location.UserCoordinates
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaAsyncImage
+import com.arvian.jelajahkota.core.designsystem.component.RatingStarsBar
+import com.arvian.jelajahkota.core.designsystem.component.formatRating
 import com.arvian.jelajahkota.core.designsystem.theme.CardDarkOverlay
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
-import com.arvian.jelajahkota.core.designsystem.theme.StarYellow
 import com.arvian.jelajahkota.core.designsystem.theme.White
 import com.arvian.jelajahkota.core.domain.model.Place
-import java.util.Locale
 
 @Composable
 fun PopularPlacesSection(
@@ -61,14 +60,14 @@ fun PopularPlacesSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+                .padding(start = 24.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = title,
                 fontFamily = Lato,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
                 color = colorScheme.onBackground,
                 maxLines = 1,
@@ -78,17 +77,18 @@ fun PopularPlacesSection(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            Text(
-                text = "Lihat Semua",
-                fontFamily = Lato,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                color = colorScheme.primary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onSeeAllClick)
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-            )
+            TextButton(
+                onClick = onSeeAllClick,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Lihat Semua",
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = colorScheme.primary
+                )
+            }
         }
 
         LazyRow(
@@ -141,7 +141,7 @@ fun PopularPlaceCard(
                 Text(
                     text = distanceLabel,
                     fontFamily = Lato,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                     color = White,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -160,7 +160,7 @@ fun PopularPlaceCard(
         ) {
             Icon(
                 imageVector = Icons.Rounded.NorthEast,
-                contentDescription = "Buka detail tempat",
+                contentDescription = null,
                 tint = White,
                 modifier = Modifier.size(16.dp)
             )
@@ -208,12 +208,17 @@ fun PopularPlaceCard(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (place.hasLiveRating) {
-                        RatingStars(rating = place.rating)
+                        RatingStarsBar(
+                            rating = place.rating.toFloat(),
+                            starSize = 12.dp,
+                            spacing = 1.dp,
+                            onDarkOverlay = true
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = String.format(Locale.US, "%.1f", place.rating),
+                            text = formatRating(place.rating.toFloat()),
                             fontFamily = Lato,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
                             color = White
                         )
@@ -221,36 +226,15 @@ fun PopularPlaceCard(
                         Text(
                             text = "Destinasi Baru • ${place.duration}",
                             fontFamily = Lato,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 10.sp,
-                            color = White.copy(alpha = 0.88f)
+                            color = White.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun RatingStars(
-    rating: Double,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val fullStars = rating.toInt().coerceIn(0, 5)
-        for (i in 1..5) {
-            val isFilled = i <= fullStars
-            Icon(
-                imageVector = if (isFilled) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                contentDescription = null,
-                tint = StarYellow,
-                modifier = Modifier.size(12.dp)
-            )
         }
     }
 }

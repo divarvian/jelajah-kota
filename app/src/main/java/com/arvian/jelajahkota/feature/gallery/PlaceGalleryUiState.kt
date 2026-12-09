@@ -15,8 +15,12 @@ data class PlaceGalleryUiState(
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = false,
     val isUploading: Boolean = false,
+    val uploadSuccess: Boolean = false,
+    val uploadErrorMessage: String? = null,
     val isSavingCaption: Boolean = false,
     val editCaptionSuccess: Boolean = false,
+    val isDeleting: Boolean = false,
+    val deleteSuccess: Boolean = false,
     val dialogErrorMessage: String? = null,
     val errorMessage: String? = null,
     val actionMessage: String? = null

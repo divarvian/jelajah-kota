@@ -16,13 +16,21 @@ data class HomeUiState(
     val unreadNotificationsCount: Int = 0,
     val upcomingReminders: List<VisitPlan> = emptyList(),
     val planRemindersEnabled: Boolean = false,
+    val hasNotificationPermission: Boolean = true,
     val allPlaces: List<Place> = emptyList(),
     val cityDestinations: List<CityDestination> = emptyList(),
     val categories: List<CategoryItem> = emptyList(),
     val selectedCityName: String? = null,
     val selectedCategoryName: String? = null,
-    val userLocation: UserCoordinates? = null
+    val userLocation: UserCoordinates? = null,
+    val errorMessage: String? = null
 ) {
+    val effectiveRemindersActive: Boolean
+        get() = planRemindersEnabled && hasNotificationPermission
+
+    val activeFilterCount: Int
+        get() = listOf(selectedCityName, selectedCategoryName).count { !it.isNullOrBlank() }
+
     val activeCities: List<CityDestination>
         get() {
             if (allPlaces.isEmpty()) return cityDestinations
@@ -52,16 +60,28 @@ data class HomeUiState(
     val recommendedPlaces: List<Place>
         get() {
             val loc = userLocation
-            val sorted = if (loc != null) {
-                filteredPlaces.sortedBy { it.distanceKmFrom(loc.latitude, loc.longitude) ?: Double.MAX_VALUE }
-            } else {
-                filteredPlaces.sortedWith(
-                    compareByDescending<Place> { it.isPopular }
-                        .thenByDescending { it.rating }
+            if (loc != null) {
+                return filteredPlaces
+                    .sortedBy { it.distanceKmFrom(loc.latitude, loc.longitude) ?: Double.MAX_VALUE }
+                    .take(5)
+            }
+            // Differentiate "Rekomendasi Untukmu" from the top "Destinasi Populer" row when GPS is off:
+            // surface high-rated & budget-friendly hidden gems first, then backfill if needed.
+            val topPopularIds = popularPlaces.take(3).map { it.id }.toSet()
+            val diversePicks = filteredPlaces
+                .filterNot { it.id in topPopularIds }
+                .sortedWith(
+                    compareByDescending<Place> { it.rating }
+                        .thenBy { it.ticketPriceAmount }
                         .thenBy { it.name.lowercase() }
                 )
-            }
-            return sorted.take(5)
+            val remaining = filteredPlaces
+                .filter { it.id in topPopularIds }
+                .sortedWith(
+                    compareByDescending<Place> { it.rating }
+                        .thenBy { it.name.lowercase() }
+                )
+            return (diversePicks + remaining).take(5)
         }
 
     val hasActiveFilter: Boolean

@@ -6,15 +6,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +48,7 @@ import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButt
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
-import com.arvian.jelajahkota.core.domain.model.Review
+import com.arvian.jelajahkota.navigation.AppSnackbarRequest
 import kotlin.math.roundToInt
 
 @Composable
@@ -53,23 +58,28 @@ fun MyReviewsRoute(
     onNavigateToPlaceDetail: (String) -> Unit,
     onNavigateToExplore: () -> Unit,
     onShowMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onShowSnackbar: (AppSnackbarRequest) -> Unit = { onShowMessage(it.message) }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(uiState.actionMessage) {
-        val message = uiState.actionMessage
-        if (message != null) {
-            viewModel.consumeActionMessage()
-            onShowMessage(message)
-        }
+        val message = uiState.actionMessage ?: return@LaunchedEffect
+        viewModel.consumeActionMessage()
+        onShowMessage(message)
     }
 
     LaunchedEffect(uiState.errorMessage) {
-        val error = uiState.errorMessage
-        if (error != null && uiState.dialogErrorMessage == null) {
+        val error = uiState.errorMessage ?: return@LaunchedEffect
+        if (uiState.dialogErrorMessage == null) {
             viewModel.clearError()
-            onShowMessage(error)
+            onShowSnackbar(
+                AppSnackbarRequest(
+                    message = error,
+                    actionLabel = "Coba Lagi",
+                    onAction = viewModel::refresh
+                )
+            )
         }
     }
 
@@ -83,6 +93,7 @@ fun MyReviewsRoute(
         onDeleteReview = viewModel::deleteReview,
         onConsumeEditSuccess = viewModel::consumeEditSuccess,
         onDismissError = viewModel::clearError,
+        onClearDialogError = viewModel::clearDialogError,
         modifier = modifier
     )
 }
@@ -99,15 +110,24 @@ fun MyReviewsScreen(
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
     onRefresh: () -> Unit = {},
-    onConsumeEditSuccess: () -> Unit = {}
+    onConsumeEditSuccess: () -> Unit = {},
+    onClearDialogError: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var editingReview by remember { mutableStateOf<Review?>(null) }
-    var deletingReview by remember { mutableStateOf<Review?>(null) }
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var editingReviewId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingReviewId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val editingReview = remember(editingReviewId, uiState.items) {
+        editingReviewId?.let { id -> uiState.items.firstOrNull { it.review.id == id }?.review }
+    }
+    val deletingReview = remember(deletingReviewId, uiState.items) {
+        deletingReviewId?.let { id -> uiState.items.firstOrNull { it.review.id == id }?.review }
+    }
 
     LaunchedEffect(uiState.editSuccess) {
         if (uiState.editSuccess) {
-            editingReview = null
+            editingReviewId = null
             onConsumeEditSuccess()
         }
     }
@@ -116,10 +136,10 @@ fun MyReviewsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.background)
-            .navigationBarsPadding()
     ) {
         JelajahKotaTopAppBar(
             title = stringResource(R.string.my_reviews_title),
+            subtitle = if (uiState.items.isNotEmpty()) "${uiState.items.size} ulasan ditulis" else null,
             onNavigateBack = onNavigateBack
         )
 
@@ -137,70 +157,77 @@ fun MyReviewsScreen(
                 ) {
                     CircularProgressIndicator(color = colorScheme.primary)
                 }
-            } else if (uiState.reviews.isEmpty()) {
-                Box(
+            } else if (uiState.items.isEmpty()) {
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 32.dp, end = 32.dp, top = 48.dp, bottom = navBarBottom + 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.RateReview,
-                                contentDescription = null,
-                                tint = colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "Belum Ada Ulasan",
-                            fontFamily = JosefinSans,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp,
-                            color = colorScheme.onBackground
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Bagikan pengalaman wisata Anda di destinasi Kota Malang agar membantu penjelajah lainnya!",
-                            fontFamily = Lato,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(22.dp))
-                        JelajahKotaPrimaryButton(
-                            text = stringResource(R.string.action_explore_destinations),
-                            onClick = onExploreClick,
-                            modifier = Modifier.fillMaxWidth(0.7f)
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.RateReview,
+                            contentDescription = null,
+                            tint = colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(34.dp)
                         )
                     }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = "Belum Ada Ulasan",
+                        fontFamily = JosefinSans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        color = colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Bagikan pengalaman wisata Anda di destinasi Kota Malang agar membantu penjelajah lainnya!",
+                        fontFamily = Lato,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(22.dp))
+                    JelajahKotaPrimaryButton(
+                        text = stringResource(R.string.action_explore_destinations),
+                        onClick = onExploreClick,
+                        modifier = Modifier.fillMaxWidth(0.7f)
+                    )
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = 12.dp,
+                        bottom = navBarBottom + 20.dp
+                    ),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(uiState.reviews, key = { it.id }) { review ->
+                    items(uiState.items, key = { it.review.id }) { item ->
                         ReviewItemCard(
-                            review = review,
+                            review = item.review,
                             isOwner = true,
                             showPlaceName = true,
-                            onPlaceClick = { onPlaceClick(review.placeId) },
+                            placeImageUrl = item.placeImageUrl,
+                            placeImageResId = item.placeImageResId,
+                            onPlaceClick = { onPlaceClick(item.review.placeId) },
                             onEditClick = {
                                 onDismissError()
-                                editingReview = review
+                                editingReviewId = item.review.id
                             },
-                            onDeleteClick = { deletingReview = review }
+                            onDeleteClick = { deletingReviewId = item.review.id }
                         )
                     }
                 }
@@ -208,35 +235,34 @@ fun MyReviewsScreen(
         }
     }
 
-    val toEdit = editingReview
-    if (toEdit != null) {
+    if (editingReview != null) {
         ReviewEditorDialog(
             title = "Edit Ulasan",
             confirmLabel = stringResource(R.string.action_save),
-            initialRating = toEdit.rating.roundToInt().coerceIn(1, 5),
-            initialContent = toEdit.content,
+            initialRating = editingReview.rating.roundToInt().coerceIn(1, 5),
+            initialContent = editingReview.content,
             isSubmitting = uiState.isSubmitting,
             errorMessage = uiState.dialogErrorMessage,
+            onClearError = onClearDialogError,
             onDismiss = {
                 if (!uiState.isSubmitting) {
                     onDismissError()
-                    editingReview = null
+                    editingReviewId = null
                 }
             },
             onSubmit = { rating, content ->
-                onUpdateReview(toEdit.id, rating, content)
+                onUpdateReview(editingReview.id, rating, content)
             }
         )
     }
 
-    val toDelete = deletingReview
-    if (toDelete != null) {
+    if (deletingReview != null) {
         DeleteReviewConfirmDialog(
             onConfirm = {
-                onDeleteReview(toDelete.id)
-                deletingReview = null
+                onDeleteReview(deletingReview.id)
+                deletingReviewId = null
             },
-            onDismiss = { deletingReview = null }
+            onDismiss = { deletingReviewId = null }
         )
     }
 }

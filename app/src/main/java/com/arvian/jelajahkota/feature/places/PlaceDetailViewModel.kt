@@ -9,15 +9,21 @@ import com.arvian.jelajahkota.core.common.location.NoOpLocationProvider
 import com.arvian.jelajahkota.core.common.location.UserCoordinates
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.Review
+import com.arvian.jelajahkota.core.domain.model.ReviewMetrics
+import com.arvian.jelajahkota.core.domain.model.User
+import com.arvian.jelajahkota.core.domain.model.VisitorPhoto
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
 import com.arvian.jelajahkota.core.domain.repository.FavoritesRepository
+import com.arvian.jelajahkota.core.domain.repository.GalleryRepository
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.repository.ReviewsRepository
+import com.arvian.jelajahkota.core.domain.repository.UserPreferencesRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -34,12 +40,16 @@ data class PlaceDetailUiState(
     val place: Place? = null,
     val isFavorite: Boolean = false,
     val isLoggedIn: Boolean = false,
+    val hasUserReview: Boolean = false,
     val latestReview: Review? = null,
     val reviewsCount: Int = 0,
     val effectiveRating: Double = 0.0,
+    val visitorPhotosCount: Int = 0,
     val userLocation: UserCoordinates? = null,
     val isDescriptionExpanded: Boolean = false,
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val statusMessage: String? = null,
     val errorMessage: String? = null
 ) {
     val galleryImages: List<Int>
@@ -57,7 +67,10 @@ data class PlaceDetailUiState(
     val galleryMedia: List<PlaceGalleryMedia>
         get() {
             val p = place ?: return emptyList()
-            val remoteUrls = p.galleryImageUrls.filter { it.isNotBlank() }.distinct()
+            val remoteUrls = buildList {
+                if (!p.imageUrl.isNullOrBlank()) add(p.imageUrl)
+                p.galleryImageUrls.filter { it.isNotBlank() }.forEach { add(it) }
+            }.distinct()
             if (remoteUrls.isNotEmpty()) {
                 return remoteUrls.mapIndexed { idx, url ->
                     PlaceGalleryMedia(key = "url_${idx}_$url", imageUrl = url, drawableResId = p.imageResId)
@@ -82,17 +95,22 @@ class PlaceDetailViewModel(
     private val reviewsRepository: ReviewsRepository,
     private val authRepository: AuthRepository? = null,
     private val placeId: String,
-    private val locationProvider: LocationProvider = NoOpLocationProvider()
+    private val locationProvider: LocationProvider = NoOpLocationProvider(),
+    private val preferencesRepository: UserPreferencesRepository? = null,
+    private val galleryRepository: GalleryRepository? = null
 ) : ViewModel() {
 
     private val initialPlace = placesRepository.getCachedPlaceById(placeId)
+    private val initialLocationEnabled = preferencesRepository?.cachedAppSettings()?.locationEnabled ?: false
+    private val initialLoggedIn = authRepository?.currentUserSnapshot() != null
 
     private val _uiState = MutableStateFlow(
         PlaceDetailUiState(
             place = initialPlace,
+            isLoggedIn = initialLoggedIn,
             reviewsCount = initialPlace?.reviewCount ?: 0,
             effectiveRating = initialPlace?.rating ?: 0.0,
-            userLocation = locationProvider.userLocation.value,
+            userLocation = if (initialLocationEnabled) locationProvider.userLocation.value else null,
             isLoading = initialPlace == null
         )
     )
@@ -103,33 +121,57 @@ class PlaceDetailViewModel(
         viewModelScope.launch {
             reviewsRepository.refreshReviewsForPlace(placeId)
         }
+        viewModelScope.launch {
+            galleryRepository?.refreshPhotosForPlace(placeId)
+        }
     }
 
     private fun loadDetail() {
         viewModelScope.launch {
-            val loggedInFlow = authRepository?.getCurrentUser()
-                ?.let { flow -> combine(flow, flowOf(Unit)) { user, _ -> user != null } }
-                ?: flowOf(true)
+            val userFlow = authRepository?.getCurrentUser() ?: flowOf(null)
+            val locationEnabledFlow = preferencesRepository?.observeAppSettings()?.map { it.locationEnabled }
+                ?: flowOf(false)
+            val visitorPhotosFlow = galleryRepository?.getPhotosForPlace(placeId) ?: flowOf(emptyList())
 
             combine(
                 combine(
                     placesRepository.getPlaceById(placeId),
                     favoritesRepository.isFavorite(placeId),
-                    reviewsRepository.getReviewsForPlace(placeId)
-                ) { place, isFavorite, reviews -> Triple(place, isFavorite, reviews) },
+                    reviewsRepository.getReviewsForPlace(placeId),
+                    reviewsRepository.getReviewMetricsForPlace(placeId)
+                ) { place, isFavorite, reviews, summary ->
+                    PrimarySnapshot(place, isFavorite, reviews, summary)
+                },
                 combine(
-                    loggedInFlow,
+                    userFlow,
                     locationProvider.userLocation,
+                    locationEnabledFlow,
                     reviewsRepository.hasLoadedReviewsForPlace(placeId)
-                ) { loggedIn, coords, reviewsLoaded -> Triple(loggedIn, coords, reviewsLoaded) }
-            ) { (place, isFavorite, reviews), (loggedIn, coords, reviewsLoaded) ->
+                ) { user, coords, locationEnabled, reviewsLoaded ->
+                    SessionSnapshot(
+                        user = user,
+                        userLocation = if (locationEnabled) coords else null,
+                        reviewsLoaded = reviewsLoaded
+                    )
+                },
+                combine(
+                    placesRepository.hasCompletedInitialSync(),
+                    visitorPhotosFlow
+                ) { syncDone, photos ->
+                    AuxSnapshot(syncDone, photos)
+                }
+            ) { primary, session, aux ->
                 DetailSnapshot(
-                    place = place,
-                    isFavorite = isFavorite,
-                    reviews = reviews,
-                    isLoggedIn = loggedIn,
-                    userLocation = coords,
-                    reviewsLoaded = reviewsLoaded
+                    place = primary.place,
+                    isFavorite = primary.isFavorite,
+                    reviews = primary.reviews,
+                    summary = primary.summary,
+                    currentUser = session.user,
+                    isLoggedIn = if (authRepository == null) true else session.user != null,
+                    userLocation = session.userLocation,
+                    reviewsLoaded = session.reviewsLoaded,
+                    initialSyncCompleted = aux.syncDone,
+                    visitorPhotosCount = aux.photos.size
                 )
             }.collect { snapshot ->
                 applySnapshot(snapshot)
@@ -138,48 +180,99 @@ class PlaceDetailViewModel(
     }
 
     private fun applySnapshot(snapshot: DetailSnapshot) {
-        // Once reviews for this place are loaded, reflect exact live count (even 0 after deleting the last review)
-        // unless place reports more reviews due to pagination.
+        val summary = snapshot.summary
         val placeCount = snapshot.place?.reviewCount ?: 0
         val loadedSize = snapshot.reviews.size
+
         val liveCount = when {
+            snapshot.reviewsLoaded -> summary?.totalReviews ?: loadedSize
+            summary != null && summary.totalReviews > 0 -> maxOf(summary.totalReviews, placeCount)
             loadedSize > 0 -> maxOf(loadedSize, placeCount)
-            snapshot.reviewsLoaded -> 0
             else -> placeCount
         }
         val liveRating = when {
+            summary != null && summary.totalReviews > 0 ->
+                (summary.overallRating * 10.0).roundToInt() / 10.0
+            snapshot.reviewsLoaded -> 0.0
             loadedSize > 0 && placeCount <= loadedSize ->
                 (snapshot.reviews.map { it.rating }.average() * 10.0).roundToInt() / 10.0
             loadedSize > 0 ->
                 snapshot.place?.rating?.takeIf { it > 0.0 }
                     ?: ((snapshot.reviews.map { it.rating }.average() * 10.0).roundToInt() / 10.0)
-            snapshot.reviewsLoaded -> 0.0
             else -> snapshot.place?.rating ?: 0.0
         }
+
+        val currentUserId = snapshot.currentUser?.id
+        val hasOwnReview = currentUserId != null && snapshot.reviews.any { it.userId == currentUserId }
 
         _uiState.update { current ->
             current.copy(
                 place = snapshot.place,
                 isFavorite = snapshot.isFavorite,
                 isLoggedIn = snapshot.isLoggedIn,
+                hasUserReview = hasOwnReview,
                 latestReview = snapshot.reviews.firstOrNull(),
                 reviewsCount = liveCount,
                 effectiveRating = liveRating,
+                visitorPhotosCount = snapshot.visitorPhotosCount,
                 userLocation = snapshot.userLocation,
-                isLoading = false
+                isLoading = snapshot.place == null && !snapshot.initialSyncCompleted
             )
+        }
+    }
+
+    fun onRefresh() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
+            try {
+                val placeResult = placesRepository.refresh()
+                val reviewsResult = reviewsRepository.refreshReviewsForPlace(placeId)
+                val galleryResult = galleryRepository?.refreshPhotosForPlace(placeId)
+                val failure = placeResult.exceptionOrNull()
+                    ?: reviewsResult.exceptionOrNull()
+                    ?: galleryResult?.exceptionOrNull()
+                if (failure != null) {
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = failure.message
+                                ?: "Gagal memperbarui detail destinasi. Periksa koneksi internet Anda."
+                        )
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isRefreshing = false) }
+            }
         }
     }
 
     fun toggleFavorite() {
         viewModelScope.launch {
+            val wasFavorite = _uiState.value.isFavorite
+            val placeName = _uiState.value.place?.name ?: "Destinasi"
             val result = favoritesRepository.toggleFavorite(placeId)
-            result.onFailure { error ->
-                _uiState.update {
-                    it.copy(errorMessage = error.message ?: "Gagal memperbarui daftar favorit.")
+            result.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = if (wasFavorite) {
+                                "$placeName dihapus dari favorit."
+                            } else {
+                                "$placeName ditambahkan ke favorit."
+                            }
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(errorMessage = error.message ?: "Gagal memperbarui daftar favorit.")
+                    }
                 }
-            }
+            )
         }
+    }
+
+    fun consumeStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
     }
 
     fun consumeErrorMessage() {
@@ -190,13 +283,35 @@ class PlaceDetailViewModel(
         _uiState.update { it.copy(isDescriptionExpanded = !it.isDescriptionExpanded) }
     }
 
+    private data class PrimarySnapshot(
+        val place: Place?,
+        val isFavorite: Boolean,
+        val reviews: List<Review>,
+        val summary: ReviewMetrics?
+    )
+
+    private data class SessionSnapshot(
+        val user: User?,
+        val userLocation: UserCoordinates?,
+        val reviewsLoaded: Boolean
+    )
+
+    private data class AuxSnapshot(
+        val syncDone: Boolean,
+        val photos: List<VisitorPhoto>
+    )
+
     private data class DetailSnapshot(
         val place: Place?,
         val isFavorite: Boolean,
         val reviews: List<Review>,
+        val summary: ReviewMetrics?,
+        val currentUser: User?,
         val isLoggedIn: Boolean,
         val userLocation: UserCoordinates?,
-        val reviewsLoaded: Boolean
+        val reviewsLoaded: Boolean,
+        val initialSyncCompleted: Boolean,
+        val visitorPhotosCount: Int
     )
 
     class Factory(
@@ -205,7 +320,9 @@ class PlaceDetailViewModel(
         private val reviewsRepository: ReviewsRepository,
         private val authRepository: AuthRepository? = null,
         private val placeId: String,
-        private val locationProvider: LocationProvider = NoOpLocationProvider()
+        private val locationProvider: LocationProvider = NoOpLocationProvider(),
+        private val preferencesRepository: UserPreferencesRepository? = null,
+        private val galleryRepository: GalleryRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -216,7 +333,9 @@ class PlaceDetailViewModel(
                     reviewsRepository = reviewsRepository,
                     authRepository = authRepository,
                     placeId = placeId,
-                    locationProvider = locationProvider
+                    locationProvider = locationProvider,
+                    preferencesRepository = preferencesRepository,
+                    galleryRepository = galleryRepository
                 ) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

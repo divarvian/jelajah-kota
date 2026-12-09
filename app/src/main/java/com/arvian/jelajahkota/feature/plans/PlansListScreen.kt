@@ -1,8 +1,10 @@
 package com.arvian.jelajahkota.feature.plans
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,67 +14,94 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arvian.jelajahkota.core.common.date.IndonesianDateFormatter
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaAsyncImage
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaOutlinedButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
+import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTab
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
+import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
 import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
+import com.arvian.jelajahkota.navigation.AppSnackbarRequest
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -85,36 +114,66 @@ fun PlansListRoute(
     onNavigateToExplore: () -> Unit,
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
+    reselectEvents: Flow<JelajahKotaTab> = emptyFlow(),
+    onNavigateToSchedulePlace: (String) -> Unit = onNavigateToPlaceDetail,
     onNavigateToSignIn: () -> Unit = {},
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    onShowSnackbar: (AppSnackbarRequest) -> Unit = { onShowMessage(it.message) }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    LaunchedEffect(uiState.actionMessage) {
-        val msg = uiState.actionMessage
-        if (msg != null) {
-            viewModel.consumeActionMessage()
-            onShowMessage(msg)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshTodayDate()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(reselectEvents) {
+        reselectEvents.collect { tab ->
+            if (tab == JelajahKotaTab.JADWALKAN) {
+                listState.animateScrollToItem(0)
+            }
         }
     }
 
+    LaunchedEffect(uiState.actionMessage) {
+        val msg = uiState.actionMessage ?: return@LaunchedEffect
+        viewModel.consumeActionMessage()
+        onShowMessage(msg)
+    }
+
     LaunchedEffect(uiState.errorMessage) {
-        val err = uiState.errorMessage
-        if (err != null && uiState.dialogErrorMessage == null) {
+        val err = uiState.errorMessage ?: return@LaunchedEffect
+        if (uiState.dialogErrorMessage == null) {
             viewModel.clearError()
-            onShowMessage(err)
+            onShowSnackbar(
+                AppSnackbarRequest(
+                    message = err,
+                    actionLabel = "Coba Lagi",
+                    onAction = viewModel::refresh
+                )
+            )
         }
     }
 
     PlansListScreen(
         uiState = uiState,
+        listState = listState,
         onPlaceClick = onNavigateToPlaceDetail,
+        onSchedulePlaceClick = onNavigateToSchedulePlace,
         onSelectFilter = viewModel::selectFilter,
         onRefresh = viewModel::refresh,
         onUpdatePlan = viewModel::updatePlan,
         onDeletePlan = viewModel::deletePlan,
         onConsumeEditSuccess = viewModel::consumeEditSuccess,
         onDismissError = viewModel::clearError,
+        onClearDialogError = viewModel::clearDialogError,
         onExploreClick = onNavigateToExplore,
         onSignInClick = onNavigateToSignIn,
         bottomContentPadding = bottomContentPadding,
@@ -130,51 +189,60 @@ fun PlansListScreen(
     onDeletePlan: (String) -> Unit,
     onExploreClick: () -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
     bottomContentPadding: Dp = 0.dp,
+    onSchedulePlaceClick: (String) -> Unit = onPlaceClick,
     onSignInClick: () -> Unit = {},
     onSelectFilter: (PlanFilterTab) -> Unit = {},
     onRefresh: () -> Unit = {},
     onUpdatePlan: (planId: String, startEpochDay: Long, endEpochDay: Long, visitorCount: Int, notes: String) -> Unit = { _, _, _, _, _ -> },
     onConsumeEditSuccess: () -> Unit = {},
-    onDismissError: () -> Unit = {}
+    onDismissError: () -> Unit = {},
+    onClearDialogError: () -> Unit = {}
 ) {
-    var planPendingEdit by remember { mutableStateOf<VisitPlan?>(null) }
-    var planPendingDeletion by remember { mutableStateOf<VisitPlan?>(null) }
+    var planPendingEditId by rememberSaveable { mutableStateOf<String?>(null) }
+    var planPendingDeletionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPickPlaceSheet by rememberSaveable { mutableStateOf(false) }
     val colorScheme = MaterialTheme.colorScheme
+
+    val planPendingEdit = remember(planPendingEditId, uiState.savedPlans) {
+        planPendingEditId?.let { id -> uiState.savedPlans.firstOrNull { it.id == id } }
+    }
+    val planPendingDeletion = remember(planPendingDeletionId, uiState.savedPlans) {
+        planPendingDeletionId?.let { id -> uiState.savedPlans.firstOrNull { it.id == id } }
+    }
 
     LaunchedEffect(uiState.editSuccess) {
         if (uiState.editSuccess) {
-            planPendingEdit = null
+            planPendingEditId = null
             onConsumeEditSuccess()
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.background)
     ) {
-        JelajahKotaTopAppBar(
-            title = "Rencana Kunjungan",
-            isTitleCentered = true
-        )
+        Column(modifier = Modifier.fillMaxSize()) {
+            JelajahKotaTopAppBar(
+                title = "Rencana Kunjungan",
+                isTitleCentered = true
+            )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp)
-        ) {
-            if (!uiState.isLoggedIn) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(bottom = bottomContentPadding),
-                    contentAlignment = Alignment.Center
-                ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp)
+            ) {
+                if (!uiState.isLoggedIn) {
                     Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = bottomContentPadding + 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(horizontal = 24.dp)
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Box(
                             modifier = Modifier
@@ -219,76 +287,83 @@ fun PlansListScreen(
                             onClick = onExploreClick
                         )
                     }
+                    return
                 }
-                return
-            }
 
-            Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-            Text(
-                text = "Jadwal petualangan kotamu yang telah tersimpan rapi.",
-                fontFamily = Lato,
-                fontWeight = FontWeight.Normal,
-                fontSize = 13.sp,
-                color = colorScheme.onSurfaceVariant
-            )
+                Text(
+                    text = "Jadwal petualangan kotamu yang telah tersimpan rapi.",
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 13.sp,
+                    color = colorScheme.onSurfaceVariant
+                )
 
-            if (uiState.savedPlans.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(
-                        selected = uiState.selectedFilter == PlanFilterTab.UPCOMING,
-                        onClick = { onSelectFilter(PlanFilterTab.UPCOMING) },
-                        label = {
-                            Text(
-                                text = "Mendatang (${uiState.upcomingPlans.size})",
-                                fontFamily = Lato,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    )
-                    FilterChip(
-                        selected = uiState.selectedFilter == PlanFilterTab.COMPLETED,
-                        onClick = { onSelectFilter(PlanFilterTab.COMPLETED) },
-                        label = {
-                            Text(
-                                text = "Selesai (${uiState.completedPlans.size})",
-                                fontFamily = Lato,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            PullToRefreshBox(
-                isRefreshing = uiState.isRefreshing,
-                onRefresh = onRefresh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
-                if (uiState.isLoading) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = colorScheme.primary)
-                    }
-                } else if (uiState.savedPlans.isEmpty()) {
-                    Box(
+                if (uiState.savedPlans.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(bottom = bottomContentPadding),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        FilterChip(
+                            selected = uiState.selectedFilter == PlanFilterTab.UPCOMING,
+                            onClick = { onSelectFilter(PlanFilterTab.UPCOMING) },
+                            label = {
+                                Text(
+                                    text = "Mendatang (${uiState.upcomingPlans.size})",
+                                    fontFamily = Lato,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = uiState.selectedFilter == PlanFilterTab.COMPLETED,
+                            onClick = { onSelectFilter(PlanFilterTab.COMPLETED) },
+                            label = {
+                                Text(
+                                    text = "Selesai (${uiState.completedPlans.size})",
+                                    fontFamily = Lato,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                PullToRefreshBox(
+                    isRefreshing = uiState.isRefreshing,
+                    onRefresh = onRefresh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    if (uiState.isLoading) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = colorScheme.primary)
+                        }
+                    } else if (uiState.savedPlans.isEmpty()) {
                         Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(
+                                    start = 24.dp,
+                                    end = 24.dp,
+                                    top = 24.dp,
+                                    bottom = bottomContentPadding + 88.dp
+                                ),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(horizontal = 24.dp)
+                            verticalArrangement = Arrangement.Center
                         ) {
                             Box(
                                 modifier = Modifier
@@ -326,24 +401,32 @@ fun PlansListScreen(
                                 textAlign = TextAlign.Center
                             )
 
-                            Spacer(modifier = Modifier.height(24.dp))
+                            Spacer(modifier = Modifier.height(22.dp))
 
                             JelajahKotaPrimaryButton(
-                                text = "Jelajahi Tempat Menarik",
-                                onClick = onExploreClick
+                                text = "Buat Rencana Baru",
+                                onClick = {
+                                    if (uiState.availablePlaces.isNotEmpty()) {
+                                        showPickPlaceSheet = true
+                                    } else {
+                                        onExploreClick()
+                                    }
+                                }
                             )
                         }
-                    }
-                } else if (uiState.filteredPlans.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(bottom = bottomContentPadding),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    } else if (uiState.filteredPlans.isEmpty()) {
                         Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(
+                                    start = 24.dp,
+                                    end = 24.dp,
+                                    top = 24.dp,
+                                    bottom = bottomContentPadding + 88.dp
+                                ),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(horizontal = 24.dp)
+                            verticalArrangement = Arrangement.Center
                         ) {
                             Text(
                                 text = if (uiState.selectedFilter == PlanFilterTab.UPCOMING) {
@@ -369,54 +452,104 @@ fun PlansListScreen(
                                 color = colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
+                            if (uiState.selectedFilter == PlanFilterTab.UPCOMING) {
+                                Spacer(modifier = Modifier.height(18.dp))
+                                JelajahKotaPrimaryButton(
+                                    text = "Buat Rencana Baru",
+                                    onClick = {
+                                        if (uiState.availablePlaces.isNotEmpty()) {
+                                            showPickPlaceSheet = true
+                                        } else {
+                                            onExploreClick()
+                                        }
+                                    },
+                                    modifier = Modifier.width(210.dp)
+                                )
+                            }
                         }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = bottomContentPadding + 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        items(uiState.filteredPlans, key = { it.id }) { plan ->
-                            PlanCardItem(
-                                plan = plan,
-                                status = plan.statusOn(uiState.minSelectableDate),
-                                onClick = { onPlaceClick(plan.placeId) },
-                                onEditClick = {
-                                    onDismissError()
-                                    planPendingEdit = plan
-                                },
-                                onDeleteClick = { planPendingDeletion = plan }
-                            )
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = bottomContentPadding + 88.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            items(uiState.filteredPlans, key = { it.id }) { plan ->
+                                PlanCardItem(
+                                    plan = plan,
+                                    status = plan.statusOn(uiState.minSelectableDate),
+                                    onClick = { onPlaceClick(plan.placeId) },
+                                    onEditClick = {
+                                        onDismissError()
+                                        planPendingEditId = plan.id
+                                    },
+                                    onDeleteClick = { planPendingDeletionId = plan.id }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+
+        // Quick Create Plan FAB (+)
+        if (uiState.isLoggedIn) {
+            FloatingActionButton(
+                onClick = {
+                    if (uiState.availablePlaces.isNotEmpty()) {
+                        showPickPlaceSheet = true
+                    } else {
+                        onExploreClick()
+                    }
+                },
+                containerColor = colorScheme.primary,
+                contentColor = colorScheme.onPrimary,
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = bottomContentPadding + 16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Buat rencana kunjungan baru"
+                )
+            }
+        }
     }
 
-    val planToEdit = planPendingEdit
-    if (planToEdit != null) {
-        EditPlanDialog(
-            plan = planToEdit,
-            isSaving = uiState.isSaving,
-            errorMessage = uiState.dialogErrorMessage,
-            onDismiss = {
-                if (!uiState.isSaving) {
-                    onDismissError()
-                    planPendingEdit = null
-                }
-            },
-            onSave = { startEpoch, endEpoch, visitors, notes ->
-                onUpdatePlan(planToEdit.id, startEpoch, endEpoch, visitors, notes)
+    if (showPickPlaceSheet) {
+        PickDestinationBottomSheet(
+            places = uiState.availablePlaces,
+            onDismiss = { showPickPlaceSheet = false },
+            onSelectPlace = { place ->
+                showPickPlaceSheet = false
+                onSchedulePlaceClick(place.id)
             }
         )
     }
 
-    val planToDelete = planPendingDeletion
-    if (planToDelete != null) {
+    if (planPendingEdit != null) {
+        EditPlanDialog(
+            plan = planPendingEdit,
+            minSelectableDate = uiState.minSelectableDate,
+            isSaving = uiState.isSaving,
+            errorMessage = uiState.dialogErrorMessage,
+            onClearError = onClearDialogError,
+            onDismiss = {
+                if (!uiState.isSaving) {
+                    onDismissError()
+                    planPendingEditId = null
+                }
+            },
+            onSave = { startEpoch, endEpoch, visitors, notes ->
+                onUpdatePlan(planPendingEdit.id, startEpoch, endEpoch, visitors, notes)
+            }
+        )
+    }
+
+    if (planPendingDeletion != null) {
         AlertDialog(
-            onDismissRequest = { planPendingDeletion = null },
+            onDismissRequest = { planPendingDeletionId = null },
             containerColor = colorScheme.surface,
             titleContentColor = colorScheme.onSurface,
             textContentColor = colorScheme.onSurfaceVariant,
@@ -429,7 +562,7 @@ fun PlansListScreen(
             },
             text = {
                 Text(
-                    text = "Yakin ingin menghapus rencana kunjungan ke ${planToDelete.placeName}?",
+                    text = "Yakin ingin menghapus rencana kunjungan ke ${planPendingDeletion.placeName}?",
                     fontFamily = Lato,
                     fontSize = 14.sp
                 )
@@ -437,8 +570,8 @@ fun PlansListScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onDeletePlan(planToDelete.id)
-                        planPendingDeletion = null
+                        onDeletePlan(planPendingDeletion.id)
+                        planPendingDeletionId = null
                     }
                 ) {
                     Text(
@@ -450,7 +583,7 @@ fun PlansListScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { planPendingDeletion = null }) {
+                TextButton(onClick = { planPendingDeletionId = null }) {
                     Text(
                         text = "Batal",
                         fontFamily = Lato,
@@ -464,27 +597,178 @@ fun PlansListScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun PickDestinationBottomSheet(
+    places: List<Place>,
+    onDismiss: () -> Unit,
+    onSelectPlace: (Place) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    var query by rememberSaveable { mutableStateOf("") }
+
+    val filtered = remember(places, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) {
+            places
+        } else {
+            places.filter {
+                it.name.lowercase().contains(q) ||
+                    it.city.lowercase().contains(q) ||
+                    it.category.lowercase().contains(q)
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp)
+        ) {
+            Text(
+                text = "Pilih Destinasi Kunjungan",
+                fontFamily = JosefinSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                color = colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Pilih destinasi terlebih dahulu, lalu tentukan tanggal kunjunganmu.",
+                fontFamily = Lato,
+                fontSize = 12.sp,
+                color = colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            JelajahKotaTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Cari nama destinasi atau kota...",
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                leadingIcon = {
+                    Icon(imageVector = Icons.Default.Search, contentDescription = null)
+                },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { query = "" },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Hapus pencarian",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else {
+                    null
+                }
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (filtered.isEmpty()) {
+                Text(
+                    text = "Tidak ada destinasi yang cocok dengan \"$query\".",
+                    fontFamily = Lato,
+                    fontSize = 13.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filtered, key = { it.id }) { place ->
+                        Surface(
+                            onClick = { onSelectPlace(place) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                JelajahKotaAsyncImage(
+                                    imageUrl = place.imageUrl,
+                                    fallbackResId = place.imageResId,
+                                    contentDescription = place.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = place.name,
+                                        fontFamily = JosefinSans,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${place.city} • ${place.category}",
+                                        fontFamily = Lato,
+                                        fontSize = 12.sp,
+                                        color = colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun EditPlanDialog(
     plan: VisitPlan,
+    minSelectableDate: LocalDate,
     isSaving: Boolean,
     errorMessage: String?,
+    onClearError: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (startEpochDay: Long, endEpochDay: Long, visitorCount: Int, notes: String) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val fallbackEpoch = LocalDate.now().toEpochDay()
-    var startEpoch by remember(plan.id) {
+    val fallbackEpoch = minSelectableDate.toEpochDay()
+    var startEpoch by rememberSaveable(plan.id) {
         mutableLongStateOf(if (plan.startEpochDay > 0L) plan.startEpochDay else fallbackEpoch)
     }
-    var endEpoch by remember(plan.id) {
+    var endEpoch by rememberSaveable(plan.id) {
         mutableLongStateOf(
             if (plan.endEpochDay >= startEpoch) plan.endEpochDay else startEpoch
         )
     }
-    var visitorCount by remember(plan.id) {
+    var visitorCount by rememberSaveable(plan.id) {
         mutableIntStateOf(plan.visitorCount.coerceIn(VisitPlan.MIN_VISITORS, VisitPlan.MAX_VISITORS))
     }
-    var notes by remember(plan.id) { mutableStateOf(plan.notes) }
+    var notes by rememberSaveable(plan.id) { mutableStateOf(plan.notes) }
     var showRangePicker by remember { mutableStateOf(false) }
 
     val startLocal = LocalDate.ofEpochDay(startEpoch)
@@ -528,19 +812,20 @@ private fun EditPlanDialog(
                     Text(
                         text = "Tanggal Kunjungan",
                         fontFamily = Lato,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         color = colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
+                        onClick = { showRangePicker = true },
+                        enabled = !isSaving,
                         shape = RoundedCornerShape(14.dp),
                         color = colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(14.dp))
-                            .clickable(enabled = !isSaving) { showRangePicker = true }
+                            .heightIn(min = 48.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -561,7 +846,7 @@ private fun EditPlanDialog(
                                     text = "$dateRangeLabel ($duration hari)",
                                     fontFamily = Lato,
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.Normal,
                                     color = colorScheme.onSurface
                                 )
                             }
@@ -584,24 +869,32 @@ private fun EditPlanDialog(
                     Text(
                         text = "Jumlah Pengunjung",
                         fontFamily = Lato,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         color = colorScheme.onSurface
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             enabled = !isSaving && visitorCount > VisitPlan.MIN_VISITORS,
-                            onClick = { visitorCount = (visitorCount - 1).coerceAtLeast(VisitPlan.MIN_VISITORS) },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.surfaceVariant)
+                            onClick = {
+                                visitorCount = (visitorCount - 1).coerceAtLeast(VisitPlan.MIN_VISITORS)
+                                onClearError()
+                            },
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Remove,
-                                contentDescription = "Kurangi pengunjung",
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Remove,
+                                    contentDescription = "Kurangi pengunjung",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                         Text(
                             text = "$visitorCount org",
@@ -609,28 +902,41 @@ private fun EditPlanDialog(
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             color = colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 12.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         )
                         IconButton(
                             enabled = !isSaving && visitorCount < VisitPlan.MAX_VISITORS,
-                            onClick = { visitorCount = (visitorCount + 1).coerceAtMost(VisitPlan.MAX_VISITORS) },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.surfaceVariant)
+                            onClick = {
+                                visitorCount = (visitorCount + 1).coerceAtMost(VisitPlan.MAX_VISITORS)
+                                onClearError()
+                            },
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Tambah pengunjung",
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Tambah pengunjung",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
 
                 JelajahKotaTextField(
                     value = notes,
-                    onValueChange = { if (it.length <= VisitPlan.MAX_NOTES_LENGTH) notes = it },
+                    onValueChange = {
+                        if (it.length <= VisitPlan.MAX_NOTES_LENGTH) {
+                            notes = it
+                            onClearError()
+                        }
+                    },
                     label = "Catatan Perjalanan",
                     placeholder = "Tulis perlengkapan atau agenda khusus...",
                     singleLine = false,
@@ -643,7 +949,8 @@ private fun EditPlanDialog(
                         text = errorMessage,
                         fontFamily = Lato,
                         fontSize = 12.sp,
-                        color = colorScheme.error
+                        color = colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
@@ -681,9 +988,17 @@ private fun EditPlanDialog(
     )
 
     if (showRangePicker) {
+        val minUtcMillis = minSelectableDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val initialPickerStart = if (startLocal.isBefore(minSelectableDate)) minSelectableDate else startLocal
+        val initialPickerEnd = if (endLocal.isBefore(initialPickerStart)) initialPickerStart else endLocal
+
         val pickerState = rememberDateRangePickerState(
-            initialSelectedStartDateMillis = startLocal.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-            initialSelectedEndDateMillis = endLocal.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+            initialSelectedStartDateMillis = initialPickerStart.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            initialSelectedEndDateMillis = initialPickerEnd.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= minUtcMillis
+                override fun isSelectableYear(year: Int): Boolean = year >= minSelectableDate.year
+            }
         )
         DatePickerDialog(
             onDismissRequest = { showRangePicker = false },
@@ -697,6 +1012,7 @@ private fun EditPlanDialog(
                             val eDate = Instant.ofEpochMilli(eMillis).atZone(ZoneOffset.UTC).toLocalDate()
                             startEpoch = sDate.toEpochDay()
                             endEpoch = maxOf(sDate.toEpochDay(), eDate.toEpochDay())
+                            onClearError()
                         }
                         showRangePicker = false
                     }
@@ -712,7 +1028,7 @@ private fun EditPlanDialog(
         ) {
             DateRangePicker(
                 state = pickerState,
-                modifier = Modifier.height(420.dp)
+                modifier = Modifier.weight(1f, fill = false)
             )
         }
     }
@@ -734,16 +1050,14 @@ private fun PlanCardItem(
         VisitPlanStatus.COMPLETED -> colorScheme.surface to colorScheme.onSurfaceVariant
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(20.dp))
-            .background(colorScheme.surfaceVariant)
-            .clickable(onClick = onClick)
-            .padding(16.dp)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+        modifier = modifier.fillMaxWidth()
     ) {
-        Column {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -766,30 +1080,31 @@ private fun PlanCardItem(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onEditClick,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Edit,
                             contentDescription = "Ubah rencana",
                             tint = colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
+                    Spacer(modifier = Modifier.width(2.dp))
                     IconButton(
                         onClick = onDeleteClick,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Delete,
                             contentDescription = "Hapus rencana",
-                            tint = colorScheme.error.copy(alpha = 0.85f),
-                            modifier = Modifier.size(18.dp)
+                            tint = colorScheme.error.copy(alpha = 0.88f),
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -857,10 +1172,10 @@ private fun PlanCardItem(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${plan.startDate} (${plan.durationDays}h)",
+                                text = "${plan.startDate} (${plan.durationDays} hari)",
                                 fontFamily = Lato,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 color = colorScheme.primary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.arvian.jelajahkota.core.common.location.LocationProvider
 import com.arvian.jelajahkota.core.common.location.NoOpLocationProvider
 import com.arvian.jelajahkota.core.common.location.UserCoordinates
+import com.arvian.jelajahkota.core.common.notification.NoOpPlanReminderScheduler
+import com.arvian.jelajahkota.core.common.notification.PlanReminderScheduler
 import com.arvian.jelajahkota.core.domain.model.AppSettings
 import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
@@ -32,12 +34,17 @@ class HomeViewModel(
     private val profileRepository: ProfileRepository,
     private val locationProvider: LocationProvider = NoOpLocationProvider(),
     private val preferencesRepository: UserPreferencesRepository? = null,
-    private val plansRepository: PlansRepository? = null
+    private val plansRepository: PlansRepository? = null,
+    private val planReminderScheduler: PlanReminderScheduler = NoOpPlanReminderScheduler()
 ) : ViewModel() {
 
     private val initialCities = placesRepository.getCachedCityDestinations()
     private val initialPlaces = placesRepository.getCachedPlaces()
     private val initialCategories = placesRepository.getCachedCategories()
+    private val initialSettings = preferencesRepository?.cachedAppSettings() ?: AppSettings()
+
+    @Volatile
+    private var isLocationPreferenceEnabled: Boolean = initialSettings.locationEnabled
 
     private val _uiState = MutableStateFlow(
         HomeUiState(
@@ -45,7 +52,9 @@ class HomeViewModel(
             allPlaces = initialPlaces,
             cityDestinations = initialCities,
             categories = initialCategories,
-            userLocation = locationProvider.userLocation.value
+            planRemindersEnabled = initialSettings.planRemindersEnabled,
+            hasNotificationPermission = planReminderScheduler.hasNotificationPermission(),
+            userLocation = if (initialSettings.locationEnabled) locationProvider.userLocation.value else null
         )
     )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -61,6 +70,7 @@ class HomeViewModel(
             prefs.observeAppSettings()
                 .map { it.locationEnabled }
                 .collect { enabled ->
+                    isLocationPreferenceEnabled = enabled
                     if (enabled && locationProvider.hasLocationPermission()) {
                         locationProvider.refreshLocation()
                     } else if (!enabled) {
@@ -87,14 +97,15 @@ class HomeViewModel(
                 combine(
                     locationProvider.userLocation,
                     settingsFlow,
-                    plansFlow
-                ) { coords, settings, plans ->
-                    Triple(coords, settings, plans)
+                    plansFlow,
+                    placesRepository.hasCompletedInitialSync()
+                ) { coords, settings, plans, syncDone ->
+                    AuxSnapshot(coords, settings, plans, syncDone)
                 }
-            ) { catalog, (coords, settings, plans) ->
+            ) { catalog, aux ->
                 val today = LocalDate.now()
                 val upcoming = if (catalog.user != null) {
-                    plans.filter { it.statusOn(today) != VisitPlanStatus.COMPLETED }
+                    aux.plans.filter { it.statusOn(today) != VisitPlanStatus.COMPLETED }
                         .sortedBy { it.startEpochDay }
                 } else {
                     emptyList()
@@ -105,19 +116,25 @@ class HomeViewModel(
                     cities = catalog.cities,
                     places = catalog.places,
                     categories = catalog.categories,
-                    userLocation = if (settings.locationEnabled) coords else null,
+                    userLocation = if (aux.settings.locationEnabled) aux.coords else null,
                     upcomingReminders = upcoming,
                     dueSoonCount = dueSoonCount,
-                    planRemindersEnabled = settings.planRemindersEnabled
+                    planRemindersEnabled = aux.settings.planRemindersEnabled,
+                    hasNotificationPermission = planReminderScheduler.hasNotificationPermission(),
+                    isInitialSyncCompleted = aux.syncDone
                 )
             }.collect { snapshot ->
                 _uiState.update { current ->
+                    val stillWaitingInitialData = !snapshot.isInitialSyncCompleted &&
+                        snapshot.places.isEmpty() &&
+                        snapshot.cities.isEmpty()
                     current.copy(
-                        isLoading = false,
+                        isLoading = stillWaitingInitialData,
                         user = snapshot.user,
                         unreadNotificationsCount = snapshot.dueSoonCount,
                         upcomingReminders = snapshot.upcomingReminders,
                         planRemindersEnabled = snapshot.planRemindersEnabled,
+                        hasNotificationPermission = snapshot.hasNotificationPermission,
                         allPlaces = snapshot.places,
                         cityDestinations = snapshot.cities,
                         categories = snapshot.categories,
@@ -125,6 +142,12 @@ class HomeViewModel(
                     )
                 }
             }
+        }
+    }
+
+    fun syncNotificationPermissionStatus() {
+        _uiState.update {
+            it.copy(hasNotificationPermission = planReminderScheduler.hasNotificationPermission())
         }
     }
 
@@ -160,17 +183,35 @@ class HomeViewModel(
 
     fun onRefresh() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true) }
+            _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
             try {
-                placesRepository.refresh()
-                plansRepository?.refresh()
-                if (locationProvider.hasLocationPermission()) {
+                val placesResult = placesRepository.refresh()
+                val plansResult = plansRepository?.refresh()
+                if (isLocationPreferenceEnabled && locationProvider.hasLocationPermission()) {
                     locationProvider.refreshLocation()
                 }
+                val failure = placesResult.exceptionOrNull() ?: plansResult?.exceptionOrNull()
+                if (failure != null) {
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = failure.message
+                                ?: "Gagal memperbarui katalog. Periksa koneksi internet Anda."
+                        )
+                    }
+                }
             } finally {
-                _uiState.update { it.copy(isRefreshing = false) }
+                _uiState.update {
+                    it.copy(
+                        isRefreshing = false,
+                        hasNotificationPermission = planReminderScheduler.hasNotificationPermission()
+                    )
+                }
             }
         }
+    }
+
+    fun consumeErrorMessage() {
+        _uiState.update { it.copy(errorMessage = null) }
     }
 
     private data class CatalogSnapshot(
@@ -178,6 +219,13 @@ class HomeViewModel(
         val cities: List<CityDestination>,
         val places: List<Place>,
         val categories: List<CategoryItem>
+    )
+
+    private data class AuxSnapshot(
+        val coords: UserCoordinates?,
+        val settings: AppSettings,
+        val plans: List<VisitPlan>,
+        val syncDone: Boolean
     )
 
     private data class HomeDataSnapshot(
@@ -188,7 +236,9 @@ class HomeViewModel(
         val userLocation: UserCoordinates?,
         val upcomingReminders: List<VisitPlan>,
         val dueSoonCount: Int,
-        val planRemindersEnabled: Boolean
+        val planRemindersEnabled: Boolean,
+        val hasNotificationPermission: Boolean,
+        val isInitialSyncCompleted: Boolean
     )
 
     class Factory(
@@ -196,7 +246,8 @@ class HomeViewModel(
         private val profileRepository: ProfileRepository,
         private val locationProvider: LocationProvider = NoOpLocationProvider(),
         private val preferencesRepository: UserPreferencesRepository? = null,
-        private val plansRepository: PlansRepository? = null
+        private val plansRepository: PlansRepository? = null,
+        private val planReminderScheduler: PlanReminderScheduler = NoOpPlanReminderScheduler()
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -205,7 +256,8 @@ class HomeViewModel(
                 profileRepository = profileRepository,
                 locationProvider = locationProvider,
                 preferencesRepository = preferencesRepository,
-                plansRepository = plansRepository
+                plansRepository = plansRepository,
+                planReminderScheduler = planReminderScheduler
             ) as T
         }
     }

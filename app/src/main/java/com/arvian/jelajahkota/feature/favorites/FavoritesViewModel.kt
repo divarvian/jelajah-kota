@@ -21,15 +21,19 @@ data class FavoritesUiState(
     val isLoggedIn: Boolean = true,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
+    val recentlyRemovedPlace: Place? = null,
     val errorMessage: String? = null
 ) {
     val filteredPlaces: List<Place>
         get() = if (searchQuery.isBlank()) {
             favoritePlaces
         } else {
+            val q = searchQuery.trim().lowercase()
             favoritePlaces.filter {
-                it.name.contains(searchQuery, ignoreCase = true) ||
-                    it.location.contains(searchQuery, ignoreCase = true)
+                it.name.lowercase().contains(q) ||
+                    it.location.lowercase().contains(q) ||
+                    it.city.lowercase().contains(q) ||
+                    it.category.lowercase().contains(q)
             }
         }
 }
@@ -39,7 +43,11 @@ class FavoritesViewModel(
     private val authRepository: AuthRepository? = null
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(FavoritesUiState())
+    private val initialLoggedIn = authRepository?.let { it.currentUserSnapshot() != null } ?: true
+
+    private val _uiState = MutableStateFlow(
+        FavoritesUiState(isLoggedIn = initialLoggedIn)
+    )
     val uiState: StateFlow<FavoritesUiState> = _uiState.asStateFlow()
 
     init {
@@ -53,9 +61,17 @@ class FavoritesViewModel(
     fun refresh() {
         if (_uiState.value.isRefreshing) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true) }
+            _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
             try {
-                favoritesRepository.refresh()
+                val result = favoritesRepository.refresh()
+                result.onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = error.message
+                                ?: "Gagal memperbarui daftar favorit. Periksa koneksi internet Anda."
+                        )
+                    }
+                }
             } finally {
                 _uiState.update { it.copy(isRefreshing = false) }
             }
@@ -63,14 +79,38 @@ class FavoritesViewModel(
     }
 
     fun toggleFavorite(placeId: String) {
+        val removedPlace = _uiState.value.favoritePlaces.firstOrNull { it.id == placeId }
+        viewModelScope.launch {
+            val result = favoritesRepository.toggleFavorite(placeId)
+            result.fold(
+                onSuccess = { isNowFavorite ->
+                    if (!isNowFavorite && removedPlace != null) {
+                        _uiState.update { it.copy(recentlyRemovedPlace = removedPlace) }
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(errorMessage = error.message ?: "Gagal memperbarui daftar favorit.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun restoreFavorite(placeId: String) {
+        if (_uiState.value.favoritePlaces.any { it.id == placeId }) return
         viewModelScope.launch {
             val result = favoritesRepository.toggleFavorite(placeId)
             result.onFailure { error ->
                 _uiState.update {
-                    it.copy(errorMessage = error.message ?: "Gagal memperbarui daftar favorit.")
+                    it.copy(errorMessage = error.message ?: "Gagal mengembalikan ke favorit.")
                 }
             }
         }
+    }
+
+    fun consumeRecentlyRemoved() {
+        _uiState.update { it.copy(recentlyRemovedPlace = null) }
     }
 
     fun consumeErrorMessage() {

@@ -1,7 +1,13 @@
 package com.arvian.jelajahkota.feature.profile
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -13,14 +19,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -31,29 +43,48 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arvian.jelajahkota.R
-import com.arvian.jelajahkota.core.designsystem.component.InfoModalDialog
-import com.arvian.jelajahkota.core.designsystem.component.InfoSection
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPasswordTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
+import com.arvian.jelajahkota.core.designsystem.component.LegalDocumentTab
+import com.arvian.jelajahkota.core.designsystem.component.LegalInfoDialog
+import com.arvian.jelajahkota.core.designsystem.component.PasswordStrengthChecklist
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
+import com.arvian.jelajahkota.core.domain.validation.AuthValidator
+import com.arvian.jelajahkota.navigation.AppSnackbarRequest
 
 @Composable
 fun SettingsRoute(
@@ -61,16 +92,28 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
     onNavigateBack: () -> Unit = {},
     onAccountDeleted: () -> Unit = onNavigateBack,
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    onShowSnackbar: (AppSnackbarRequest) -> Unit = { onShowMessage(it.message) }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Re-sync OS permissions whenever user returns from Android App Settings.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.syncSystemPermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(uiState.actionMessage) {
-        val message = uiState.actionMessage
-        if (message != null) {
-            viewModel.consumeActionMessage()
-            onShowMessage(message)
-        }
+        val message = uiState.actionMessage ?: return@LaunchedEffect
+        viewModel.consumeActionMessage()
+        onShowMessage(message)
     }
 
     LaunchedEffect(uiState.accountDeleted) {
@@ -88,7 +131,23 @@ fun SettingsRoute(
             onShowMessage("Akses lokasi aktif. Jarak destinasi kini ditampilkan.")
         } else {
             viewModel.toggleLocation(false)
-            onShowMessage("Izin lokasi tidak aktif. Menampilkan destinasi Malang Raya secara default.")
+            val activity = context.findActivity()
+            val permanentlyDenied = activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            if (permanentlyDenied) {
+                onShowSnackbar(
+                    AppSnackbarRequest(
+                        message = "Izin lokasi diblokir sistem. Aktifkan lewat Pengaturan Aplikasi.",
+                        actionLabel = "Buka Pengaturan",
+                        onAction = { openAppSettings(context) }
+                    )
+                )
+            } else {
+                onShowMessage("Izin lokasi tidak aktif. Menampilkan destinasi Malang Raya secara default.")
+            }
         }
     }
 
@@ -100,7 +159,24 @@ fun SettingsRoute(
             onShowMessage("Pengingat jadwal kunjungan (H-1 & Hari-H) aktif.")
         } else {
             viewModel.togglePlanReminders(false)
-            onShowMessage("Izin notifikasi ditolak. Aktifkan di pengaturan perangkat jika ingin menerima pengingat.")
+            val activity = context.findActivity()
+            val permanentlyDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                )
+            if (permanentlyDenied) {
+                onShowSnackbar(
+                    AppSnackbarRequest(
+                        message = "Izin notifikasi diblokir sistem. Aktifkan lewat Pengaturan Aplikasi.",
+                        actionLabel = "Buka Pengaturan",
+                        onAction = { openAppSettings(context) }
+                    )
+                )
+            } else {
+                onShowMessage("Izin notifikasi ditolak. Aktifkan jika ingin menerima pengingat.")
+            }
         }
     }
 
@@ -129,6 +205,8 @@ fun SettingsRoute(
         onDeleteAccount = viewModel::deleteAccount,
         onConsumePasswordChanged = viewModel::consumePasswordChanged,
         onDismissError = viewModel::clearError,
+        onClearDialogError = viewModel::clearDialogError,
+        onShowMessage = onShowMessage,
         onNavigateBack = onNavigateBack,
         modifier = modifier
     )
@@ -145,13 +223,16 @@ fun SettingsScreen(
     onChangePassword: (current: String, new: String, confirm: String) -> Unit = { _, _, _ -> },
     onDeleteAccount: (confirmKeyword: String) -> Unit = {},
     onConsumePasswordChanged: () -> Unit = {},
-    onDismissError: () -> Unit = {}
+    onDismissError: () -> Unit = {},
+    onClearDialogError: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
-    var showSupportDialog by remember { mutableStateOf(false) }
-    var showTermsDialog by remember { mutableStateOf(false) }
-    var showChangePasswordDialog by remember { mutableStateOf(false) }
-    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showSupportDialog by rememberSaveable { mutableStateOf(false) }
+    var showTermsDialog by rememberSaveable { mutableStateOf(false) }
+    var showChangePasswordDialog by rememberSaveable { mutableStateOf(false) }
+    var showDeleteAccountDialog by rememberSaveable { mutableStateOf(false) }
     val colorScheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
 
     LaunchedEffect(uiState.passwordChanged) {
         if (uiState.passwordChanged) {
@@ -180,7 +261,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             SectionHeader(title = "Tampilan & Lokasi")
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             SwitchItemRow(
                 title = "Mode Gelap",
                 subtitle = "Gunakan tampilan gelap yang nyaman di malam hari",
@@ -190,30 +271,30 @@ fun SettingsScreen(
             SwitchItemRow(
                 title = "Akses Lokasi",
                 subtitle = "Bantu tampilkan jarak & urutan destinasi terdekat",
-                checked = uiState.locationEnabled,
+                checked = uiState.effectiveLocationEnabled,
                 onCheckedChange = onToggleLocation
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
-            HorizontalDivider(color = colorScheme.outlineVariant)
-            Spacer(modifier = Modifier.height(16.dp))
-
-            SectionHeader(title = "Notifikasi")
-            Spacer(modifier = Modifier.height(10.dp))
-            SwitchItemRow(
-                title = "Pengingat Rencana Kunjungan (H-1)",
-                subtitle = "Notifikasi lokal otomatis pada H-1 (09:00) dan Hari-H (07:00) jadwal wisata Anda",
-                checked = uiState.planRemindersEnabled,
-                onCheckedChange = onTogglePlanReminders
-            )
-
             if (uiState.isLoggedIn) {
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
+                HorizontalDivider(color = colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SectionHeader(title = "Notifikasi")
+                Spacer(modifier = Modifier.height(8.dp))
+                SwitchItemRow(
+                    title = "Pengingat Rencana Kunjungan (H-1)",
+                    subtitle = "Notifikasi lokal otomatis pada H-1 (09:00) dan Hari-H (07:00) jadwal wisata Anda",
+                    checked = uiState.effectivePlanRemindersEnabled,
+                    onCheckedChange = onTogglePlanReminders
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
                 HorizontalDivider(color = colorScheme.outlineVariant)
                 Spacer(modifier = Modifier.height(16.dp))
 
                 SectionHeader(title = "Keamanan Akun")
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 NavigationItemRow(
                     title = "Ubah Kata Sandi",
                     subtitle = "Perbarui kata sandi dengan verifikasi sandi lama",
@@ -233,15 +314,15 @@ fun SettingsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(18.dp))
             HorizontalDivider(color = colorScheme.outlineVariant)
             Spacer(modifier = Modifier.height(16.dp))
 
             SectionHeader(title = "Dukungan & Legal")
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             NavigationItemRow(
                 title = "Kontak Dukungan",
-                subtitle = "bantuan@jelajahkota.id",
+                subtitle = SUPPORT_EMAIL,
                 onClick = { showSupportDialog = true }
             )
             NavigationItemRow(
@@ -257,6 +338,7 @@ fun SettingsScreen(
         ChangePasswordDialog(
             isSaving = uiState.isSaving,
             errorMessage = uiState.dialogErrorMessage,
+            onClearError = onClearDialogError,
             onDismiss = {
                 if (!uiState.isSaving) {
                     onDismissError()
@@ -271,6 +353,7 @@ fun SettingsScreen(
         DeleteAccountDialog(
             isDeleting = uiState.isSaving,
             errorMessage = uiState.dialogErrorMessage,
+            onClearError = onClearDialogError,
             onDismiss = {
                 if (!uiState.isSaving) {
                     onDismissError()
@@ -282,50 +365,77 @@ fun SettingsScreen(
     }
 
     if (showSupportDialog) {
-        InfoModalDialog(
-            title = "Kontak Dukungan",
-            sections = listOf(
-                InfoSection(
-                    heading = "Email Dukungan",
-                    body = "Kirim pertanyaan, laporan bug, atau usulan destinasi Kota Malang ke bantuan@jelajahkota.id."
-                ),
-                InfoSection(
-                    heading = "Jam Operasional",
-                    body = "Senin – Jumat, pukul 09.00 – 17.00 WIB."
+        AlertDialog(
+            onDismissRequest = { showSupportDialog = false },
+            containerColor = colorScheme.surface,
+            titleContentColor = colorScheme.onSurface,
+            textContentColor = colorScheme.onSurfaceVariant,
+            title = {
+                Text(
+                    text = "Kontak Dukungan",
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold
                 )
-            ),
-            onDismiss = { showSupportDialog = false }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Kirim pertanyaan, laporan kendala, atau usulan destinasi Kota Malang ke $SUPPORT_EMAIL.",
+                        fontFamily = Lato,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Text(
+                        text = "Jam Operasional: Senin – Jumat, pukul 09.00 – 17.00 WIB.",
+                        fontFamily = Lato,
+                        fontSize = 12.sp,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSupportDialog = false
+                        launchSupportEmailOrCopy(context, onShowMessage)
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Email,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Kirim Email",
+                        fontFamily = Lato,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.primary
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSupportDialog = false }) {
+                    Text("Tutup", fontFamily = Lato, color = colorScheme.onSurfaceVariant)
+                }
+            }
         )
     }
 
     if (showTermsDialog) {
-        InfoModalDialog(
-            title = "Ketentuan Layanan & Privasi",
-            sections = LegalTermsSections,
+        LegalInfoDialog(
+            section = LegalDocumentTab.BOTH,
             onDismiss = { showTermsDialog = false }
         )
     }
 }
 
-internal val LegalTermsSections: List<InfoSection> = listOf(
-    InfoSection(
-        heading = "Konten Pengguna",
-        body = "Ulasan dan foto pengunjung yang Anda unggah dapat dilihat oleh pengguna lain sebagai referensi wisata bersama nama tampilan & foto profil publik Anda. Anda memiliki kendali penuh untuk mengubah atau menghapus ulasan maupun foto milik Anda sendiri."
-    ),
-    InfoSection(
-        heading = "Perlindungan Data Pribadi",
-        body = "Email, nomor HP, tanggal lahir, jenis kelamin, daftar favorit, dan rencana kunjungan disimpan secara privat dan dilindungi kebijakan Row-Level Security (RLS) sehingga hanya pemilik akun yang dapat mengaksesnya."
-    ),
-    InfoSection(
-        heading = "Penghapusan Akun",
-        body = "Anda dapat menghapus akun secara permanen kapan saja melalui menu Pengaturan → Hapus Akun Permanen. Seluruh data dan file foto terkait akan dihapus dari server."
-    )
-)
-
 @Composable
 private fun ChangePasswordDialog(
     isSaving: Boolean,
     errorMessage: String?,
+    onClearError: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (current: String, new: String, confirm: String) -> Unit
 ) {
@@ -333,6 +443,10 @@ private fun ChangePasswordDialog(
     var currentPassword by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
+
+    val newFocusRequester = remember { FocusRequester() }
+    val confirmFocusRequester = remember { FocusRequester() }
+    val validation = remember(newPassword) { AuthValidator.evaluatePassword(newPassword) }
 
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -353,31 +467,61 @@ private fun ChangePasswordDialog(
             ) {
                 JelajahKotaPasswordTextField(
                     value = currentPassword,
-                    onValueChange = { currentPassword = it },
+                    onValueChange = {
+                        currentPassword = it
+                        onClearError()
+                    },
                     label = "Kata Sandi Saat Ini",
                     placeholder = "Masukkan kata sandi lama",
-                    enabled = !isSaving
+                    enabled = !isSaving,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(onNext = { newFocusRequester.requestFocus() })
                 )
                 JelajahKotaPasswordTextField(
                     value = newPassword,
-                    onValueChange = { newPassword = it },
+                    onValueChange = {
+                        newPassword = it
+                        onClearError()
+                    },
                     label = "Kata Sandi Baru",
                     placeholder = "Minimal 8 karakter",
-                    enabled = !isSaving
+                    enabled = !isSaving,
+                    modifier = Modifier.focusRequester(newFocusRequester),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(onNext = { confirmFocusRequester.requestFocus() })
                 )
+                PasswordStrengthChecklist(validation = validation)
                 JelajahKotaPasswordTextField(
                     value = confirmPassword,
-                    onValueChange = { confirmPassword = it },
+                    onValueChange = {
+                        confirmPassword = it
+                        onClearError()
+                    },
                     label = "Konfirmasi Kata Sandi Baru",
                     placeholder = "Ulangi kata sandi baru",
-                    enabled = !isSaving
+                    enabled = !isSaving,
+                    modifier = Modifier.focusRequester(confirmFocusRequester),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (!isSaving) onConfirm(currentPassword, newPassword, confirmPassword) }
+                    )
                 )
                 if (!errorMessage.isNullOrBlank()) {
                     Text(
                         text = errorMessage,
                         fontFamily = Lato,
                         fontSize = 12.sp,
-                        color = colorScheme.error
+                        color = colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
@@ -415,6 +559,7 @@ private fun ChangePasswordDialog(
 private fun DeleteAccountDialog(
     isDeleting: Boolean,
     errorMessage: String?,
+    onClearError: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (confirmKeyword: String) -> Unit
 ) {
@@ -435,7 +580,9 @@ private fun DeleteAccountDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
@@ -447,17 +594,25 @@ private fun DeleteAccountDialog(
                 )
                 JelajahKotaTextField(
                     value = confirmText,
-                    onValueChange = { confirmText = it },
+                    onValueChange = {
+                        confirmText = it
+                        onClearError()
+                    },
                     label = "Ketik ${ProfileViewModel.DELETE_CONFIRM_KEYWORD} untuk konfirmasi",
                     placeholder = ProfileViewModel.DELETE_CONFIRM_KEYWORD,
-                    enabled = !isDeleting
+                    enabled = !isDeleting,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (!isDeleting && keywordMatched) onConfirm(confirmText) }
+                    )
                 )
                 if (!errorMessage.isNullOrBlank()) {
                     Text(
                         text = errorMessage,
                         fontFamily = Lato,
                         fontSize = 12.sp,
-                        color = colorScheme.error
+                        color = colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
@@ -514,8 +669,10 @@ private fun NavigationItemRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 14.dp),
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -523,7 +680,7 @@ private fun NavigationItemRow(
             Text(
                 text = title,
                 fontFamily = Lato,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
                 color = titleColor
             )
@@ -537,6 +694,8 @@ private fun NavigationItemRow(
                 )
             }
         }
+
+        Spacer(modifier = Modifier.width(12.dp))
 
         Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
@@ -559,15 +718,26 @@ private fun SwitchItemRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        ) {
             Text(
                 text = title,
                 fontFamily = Lato,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
                 color = colorScheme.onSurface
             )
@@ -582,15 +752,30 @@ private fun SwitchItemRow(
 
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = colorScheme.onPrimary,
                 checkedTrackColor = colorScheme.primary,
-                uncheckedThumbColor = colorScheme.surface,
-                uncheckedTrackColor = colorScheme.surfaceVariant
+                uncheckedThumbColor = colorScheme.onSurfaceVariant,
+                uncheckedTrackColor = colorScheme.surfaceContainerHigh,
+                uncheckedBorderColor = colorScheme.outlineVariant
             )
         )
     }
+}
+
+private fun openAppSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.fromParts("package", context.packageName, null)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Preview(showBackground = true)

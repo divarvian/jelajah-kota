@@ -10,13 +10,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -37,10 +38,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -56,13 +64,15 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.arvian.jelajahkota.core.designsystem.component.InfoModalDialog
-import com.arvian.jelajahkota.core.designsystem.component.InfoSection
+import com.arvian.jelajahkota.R
+import com.arvian.jelajahkota.core.designsystem.component.BrandAuthHeader
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPasswordTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
-import com.arvian.jelajahkota.core.designsystem.theme.BrandOrangeAccent
+import com.arvian.jelajahkota.core.designsystem.component.LegalDocumentTab
+import com.arvian.jelajahkota.core.designsystem.component.LegalInfoDialog
+import com.arvian.jelajahkota.core.designsystem.component.PasswordStrengthChecklist
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
@@ -72,7 +82,7 @@ fun SignUpRoute(
     viewModel: SignUpViewModel,
     canNavigateBack: Boolean,
     onNavigateBack: () -> Unit,
-    onNavigateToSignIn: () -> Unit,
+    onNavigateToSignIn: (String) -> Unit,
     onSignUpSuccess: () -> Unit,
     modifier: Modifier = Modifier,
     onContinueAsGuest: (() -> Unit)? = null
@@ -114,7 +124,7 @@ fun SignUpScreen(
     onAgreeToTermsChange: (Boolean) -> Unit,
     onSignUpClick: () -> Unit,
     onNavigateBack: () -> Unit,
-    onNavigateToSignIn: () -> Unit,
+    onNavigateToSignIn: (String) -> Unit,
     modifier: Modifier = Modifier,
     canNavigateBack: Boolean = false,
     onContinueAsGuest: (() -> Unit)? = null,
@@ -122,7 +132,11 @@ fun SignUpScreen(
     onDismissVerification: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var showTermsDialog by remember { mutableStateOf(false) }
+    var legalDialogSectionName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val emailFocusRequester = remember { FocusRequester() }
+    val passwordFocusRequester = remember { FocusRequester() }
+    val confirmPasswordFocusRequester = remember { FocusRequester() }
 
     Column(
         modifier = modifier
@@ -143,26 +157,7 @@ fun SignUpScreen(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "JelajahKota",
-                    fontFamily = JosefinSans,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 28.sp,
-                    color = colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(BrandOrangeAccent)
-                )
-            }
+            BrandAuthHeader()
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -189,7 +184,13 @@ fun SignUpScreen(
                 onValueChange = onFullNameChange,
                 label = "Nama Lengkap",
                 placeholder = "Masukkan nama lengkap",
+                enabled = !uiState.isLoading,
+                isError = uiState.fullNameError != null,
+                errorMessage = uiState.fullNameError,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(
+                    onNext = { emailFocusRequester.requestFocus() }
+                ),
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Person,
@@ -205,9 +206,16 @@ fun SignUpScreen(
                 onValueChange = onEmailChange,
                 label = "Email",
                 placeholder = "nama@email.com",
+                enabled = !uiState.isLoading,
+                isError = uiState.emailError != null,
+                errorMessage = uiState.emailError,
+                modifier = Modifier.focusRequester(emailFocusRequester),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Email,
                     imeAction = ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { passwordFocusRequester.requestFocus() }
                 ),
                 leadingIcon = {
                     Icon(
@@ -224,10 +232,23 @@ fun SignUpScreen(
                 onValueChange = onPasswordChange,
                 label = "Kata Sandi",
                 placeholder = "Minimal 8 karakter",
+                enabled = !uiState.isLoading,
+                isError = uiState.passwordError != null,
+                errorMessage = uiState.passwordError,
+                modifier = Modifier.focusRequester(passwordFocusRequester),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { confirmPasswordFocusRequester.requestFocus() }
                 )
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+            PasswordStrengthChecklist(
+                validation = uiState.passwordValidation,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -237,12 +258,16 @@ fun SignUpScreen(
                 onValueChange = onConfirmPasswordChange,
                 label = "Konfirmasi Kata Sandi",
                 placeholder = "Ulangi kata sandi",
+                enabled = !uiState.isLoading,
+                isError = uiState.confirmPasswordError != null,
+                errorMessage = uiState.confirmPasswordError,
+                modifier = Modifier.focusRequester(confirmPasswordFocusRequester),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done
                 ),
                 keyboardActions = KeyboardActions(
-                    onDone = { onSignUpClick() }
+                    onDone = { if (!uiState.isLoading) onSignUpClick() }
                 )
             )
 
@@ -252,23 +277,32 @@ fun SignUpScreen(
                     text = uiState.errorMessage,
                     fontFamily = Lato,
                     fontWeight = FontWeight.Normal,
-                    fontSize = 12.sp,
-                    color = colorScheme.error
+                    fontSize = 13.sp,
+                    color = colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = !uiState.isLoading) {
+                        onAgreeToTermsChange(!uiState.agreeToTerms)
+                    }
+                    .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Checkbox(
                     checked = uiState.agreeToTerms,
                     onCheckedChange = onAgreeToTermsChange,
+                    enabled = !uiState.isLoading,
                     colors = CheckboxDefaults.colors(
                         checkedColor = colorScheme.primary,
-                        uncheckedColor = colorScheme.outlineVariant
+                        uncheckedColor = colorScheme.onSurfaceVariant
                     )
                 )
                 val linkStyle = TextLinkStyles(
@@ -284,7 +318,9 @@ fun SignUpScreen(
                         LinkAnnotation.Clickable(
                             tag = "terms",
                             styles = linkStyle,
-                            linkInteractionListener = { showTermsDialog = true }
+                            linkInteractionListener = {
+                                legalDialogSectionName = LegalDocumentTab.TERMS.name
+                            }
                         )
                     ) {
                         append("Syarat Layanan")
@@ -294,7 +330,9 @@ fun SignUpScreen(
                         LinkAnnotation.Clickable(
                             tag = "privacy",
                             styles = linkStyle,
-                            linkInteractionListener = { showTermsDialog = true }
+                            linkInteractionListener = {
+                                legalDialogSectionName = LegalDocumentTab.PRIVACY.name
+                            }
                         )
                     ) {
                         append("Kebijakan Privasi.")
@@ -305,6 +343,7 @@ fun SignUpScreen(
                     fontFamily = Lato,
                     fontWeight = FontWeight.Normal,
                     fontSize = 12.sp,
+                    lineHeight = 18.sp,
                     color = colorScheme.onBackground,
                     modifier = Modifier.padding(start = 4.dp)
                 )
@@ -328,7 +367,7 @@ fun SignUpScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             val annotatedString = buildAnnotatedString {
                 append("Sudah punya akun? ")
@@ -337,28 +376,35 @@ fun SignUpScreen(
                 }
             }
 
-            Text(
-                text = annotatedString,
-                fontFamily = Lato,
-                fontSize = 14.sp,
-                color = colorScheme.onBackground,
-                textAlign = TextAlign.Center,
+            TextButton(
+                onClick = { onNavigateToSignIn("") },
+                enabled = !uiState.isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onNavigateToSignIn() }
-                    .padding(vertical = 8.dp)
-            )
+                    .heightIn(min = 48.dp)
+            ) {
+                Text(
+                    text = annotatedString,
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 14.sp,
+                    color = colorScheme.onBackground
+                )
+            }
 
             if (!canNavigateBack && onContinueAsGuest != null) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 TextButton(
                     onClick = onContinueAsGuest,
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = !uiState.isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
                     Text(
-                        text = "Lanjutkan sebagai Tamu",
+                        text = stringResource(R.string.auth_continue_as_guest),
                         fontFamily = Lato,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         color = colorScheme.onSurfaceVariant
                     )
@@ -403,6 +449,7 @@ fun SignUpScreen(
                     Text(
                         text = "Pendaftaran berhasil! Kami telah mengirim tautan verifikasi ke $verifyEmail. Buka email tersebut lalu masuk ke akun Anda.",
                         fontFamily = Lato,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                         color = colorScheme.onSurfaceVariant,
@@ -413,10 +460,25 @@ fun SignUpScreen(
                             text = uiState.verificationResentMessage,
                             fontFamily = Lato,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.tertiary,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                        )
+                    }
+                    if (!uiState.verificationResentError.isNullOrBlank()) {
+                        Text(
+                            text = uiState.verificationResentError,
+                            fontFamily = Lato,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite }
                         )
                     }
                 }
@@ -425,7 +487,7 @@ fun SignUpScreen(
                 TextButton(
                     onClick = {
                         onDismissVerification()
-                        onNavigateToSignIn()
+                        onNavigateToSignIn(verifyEmail)
                     }
                 ) {
                     Text(
@@ -438,12 +500,18 @@ fun SignUpScreen(
             },
             dismissButton = {
                 TextButton(
-                    enabled = !uiState.isResendingVerification,
+                    enabled = !uiState.isResendingVerification && uiState.resendCooldownSeconds == 0,
                     onClick = onResendVerification
                 ) {
+                    val label = when {
+                        uiState.isResendingVerification -> "Mengirim..."
+                        uiState.resendCooldownSeconds > 0 -> "Kirim Ulang (${uiState.resendCooldownSeconds} dtk)"
+                        else -> "Kirim Ulang Email"
+                    }
                     Text(
-                        text = if (uiState.isResendingVerification) "Mengirim..." else "Kirim Ulang Email",
+                        text = label,
                         fontFamily = Lato,
+                        fontWeight = FontWeight.Normal,
                         color = colorScheme.onSurfaceVariant
                     )
                 }
@@ -451,24 +519,11 @@ fun SignUpScreen(
         )
     }
 
-    if (showTermsDialog) {
-        InfoModalDialog(
-            title = "Syarat Layanan & Privasi",
-            sections = listOf(
-                InfoSection(
-                    heading = "Konten Publik",
-                    body = "Ulasan dan foto galeri yang Anda kirim akan ditampilkan kepada pengunjung lain beserta nama tampilan dan foto profil publik Anda. Anda dapat mengubah atau menghapus konten Anda kapan saja."
-                ),
-                InfoSection(
-                    heading = "Data Pribadi",
-                    body = "Email, nomor HP, tanggal lahir, jenis kelamin, favorit, dan rencana kunjungan disimpan privat dengan kebijakan Row-Level Security (RLS) sehingga hanya Anda yang dapat mengaksesnya."
-                ),
-                InfoSection(
-                    heading = "Hak Hapus Akun",
-                    body = "Anda dapat menghapus akun beserta seluruh data dan file foto secara permanen kapan saja melalui menu Pengaturan."
-                )
-            ),
-            onDismiss = { showTermsDialog = false }
+    legalDialogSectionName?.let { tabName ->
+        val tab = runCatching { LegalDocumentTab.valueOf(tabName) }.getOrDefault(LegalDocumentTab.BOTH)
+        LegalInfoDialog(
+            section = tab,
+            onDismiss = { legalDialogSectionName = null }
         )
     }
 }

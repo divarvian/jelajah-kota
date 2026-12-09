@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,27 +46,32 @@ fun HomeTopBar(
     activeLocationLabel: String = "Malang Raya"
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val displayName = user?.fullName?.ifBlank { "Penjelajah" } ?: "Penjelajah"
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(start = 24.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = onProfileClick)
-                .padding(vertical = 4.dp),
+                .clickable(role = Role.Button, onClick = onProfileClick)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Buka profil $displayName, wilayah $activeLocationLabel"
+                }
+                .padding(vertical = 4.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             JelajahKotaUserAvatar(
                 avatarUrl = user?.avatarUrl,
                 fullName = user?.fullName,
                 size = 44.dp,
-                contentDescription = "Foto profil pengguna"
+                contentDescription = null
             )
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -77,7 +86,7 @@ fun HomeTopBar(
                         color = colorScheme.onBackground
                     )
                     Text(
-                        text = user?.fullName?.ifBlank { "Penjelajah" } ?: "Penjelajah",
+                        text = displayName,
                         fontFamily = Lato,
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp,
@@ -98,7 +107,7 @@ fun HomeTopBar(
                     Text(
                         text = activeLocationLabel,
                         fontFamily = Lato,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 11.sp,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -110,40 +119,55 @@ fun HomeTopBar(
 
         Spacer(modifier = Modifier.width(8.dp))
 
+        val bellCd = if (unreadNotificationsCount > 0) {
+            "Pengingat kunjungan, $unreadNotificationsCount jadwal mendekat"
+        } else {
+            "Pengingat kunjungan"
+        }
+
         Box(
-            modifier = Modifier.size(42.dp),
+            modifier = Modifier.size(48.dp),
             contentAlignment = Alignment.Center
         ) {
             IconButton(
                 onClick = onNotificationClick,
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(colorScheme.surfaceVariant)
+                    .size(48.dp)
+                    .semantics { contentDescription = bellCd }
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Notifications,
-                    contentDescription = "Notifikasi",
-                    tint = colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Notifications,
+                        contentDescription = null,
+                        tint = colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             if (unreadNotificationsCount > 0) {
+                val badgeText = if (unreadNotificationsCount > 9) "9+" else unreadNotificationsCount.toString()
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 2.dp, end = 2.dp)
-                        .size(16.dp)
+                        .padding(top = 3.dp, end = 3.dp)
+                        .heightIn(min = 17.dp)
                         .clip(CircleShape)
-                        .background(colorScheme.primary),
+                        .background(colorScheme.primary)
+                        .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = unreadNotificationsCount.toString(),
+                        text = badgeText,
                         fontFamily = Lato,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 8.sp,
+                        fontSize = 9.sp,
                         color = colorScheme.onPrimary
                     )
                 }

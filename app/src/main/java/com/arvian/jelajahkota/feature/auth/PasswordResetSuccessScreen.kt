@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Icon
@@ -28,8 +30,6 @@ import androidx.compose.ui.unit.sp
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
-import com.arvian.jelajahkota.core.designsystem.theme.SuccessGreen
-import com.arvian.jelajahkota.core.designsystem.theme.SuccessGreenContainer
 
 @Composable
 fun PasswordResetSuccessScreen(
@@ -46,6 +46,7 @@ fun PasswordResetSuccessScreen(
             .background(colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 24.dp)
     ) {
         Spacer(modifier = Modifier.height(48.dp))
@@ -54,13 +55,13 @@ fun PasswordResetSuccessScreen(
             modifier = Modifier
                 .size(72.dp)
                 .clip(CircleShape)
-                .background(SuccessGreenContainer),
+                .background(colorScheme.tertiaryContainer),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Default.CheckCircle,
                 contentDescription = null,
-                tint = SuccessGreen,
+                tint = colorScheme.tertiary,
                 modifier = Modifier.size(40.dp)
             )
         }

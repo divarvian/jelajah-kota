@@ -17,6 +17,7 @@ import com.arvian.jelajahkota.core.domain.repository.PlansRepository
 import com.arvian.jelajahkota.core.domain.repository.ProfileRepository
 import com.arvian.jelajahkota.core.domain.repository.ReviewsRepository
 import com.arvian.jelajahkota.core.domain.repository.UserPreferencesRepository
+import com.arvian.jelajahkota.core.domain.validation.AuthValidator
 import com.arvian.jelajahkota.core.domain.validation.ProfileFieldErrors
 import com.arvian.jelajahkota.core.domain.validation.ProfileValidator
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,11 +37,16 @@ data class ProfileUiState(
     val draftBirthDate: String = "",
     val draftGender: String = "",
     val fieldErrors: ProfileFieldErrors = ProfileFieldErrors(),
+    val validationErrorTick: Int = 0,
     val settings: AppSettings = AppSettings(),
+    val hasLocationPermission: Boolean = true,
+    val hasNotificationPermission: Boolean = true,
     val favoritesCount: Int = 0,
     val plansCount: Int = 0,
     val reviewsCount: Int = 0,
+    val isRefreshing: Boolean = false,
     val isSaving: Boolean = false,
+    val isSigningOut: Boolean = false,
     val saveSuccess: Boolean = false,
     val avatarUpdated: Boolean = false,
     val avatarRemoved: Boolean = false,
@@ -54,8 +60,22 @@ data class ProfileUiState(
     val isLoggedIn: Boolean get() = user != null
     val hasCustomAvatar: Boolean get() = !user?.avatarUrl.isNullOrBlank()
     val locationEnabled: Boolean get() = settings.locationEnabled
+    val effectiveLocationEnabled: Boolean get() = settings.locationEnabled && hasLocationPermission
     val darkModeEnabled: Boolean get() = settings.darkModeEnabled
     val planRemindersEnabled: Boolean get() = settings.planRemindersEnabled
+    val effectivePlanRemindersEnabled: Boolean get() = settings.planRemindersEnabled && hasNotificationPermission
+
+    val hasUnsavedProfileChanges: Boolean
+        get() {
+            val currentUser = user ?: return false
+            val originalGender = UserGender.fromRaw(currentUser.gender)?.code.orEmpty()
+            return draftFullName.trim() != currentUser.fullName.trim() ||
+                draftPhone.trim() != currentUser.phone.trim() ||
+                draftCity.trim() != currentUser.city.trim() ||
+                draftBio.trim() != currentUser.bio.trim() ||
+                draftBirthDate.trim() != currentUser.birthDate.trim() ||
+                draftGender != originalGender
+        }
 }
 
 class ProfileViewModel(
@@ -69,10 +89,26 @@ class ProfileViewModel(
     private val planReminderScheduler: PlanReminderScheduler = NoOpPlanReminderScheduler()
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ProfileUiState())
+    private val initialUser = authRepository.currentUserSnapshot()
+    private val initialSettings = preferencesRepository.cachedAppSettings() ?: AppSettings()
+
+    private val _uiState = MutableStateFlow(
+        ProfileUiState(
+            user = initialUser,
+            draftFullName = initialUser?.fullName.orEmpty(),
+            draftPhone = initialUser?.phone.orEmpty(),
+            draftCity = initialUser?.city.orEmpty(),
+            draftBio = initialUser?.bio.orEmpty(),
+            draftBirthDate = initialUser?.birthDate.orEmpty(),
+            draftGender = UserGender.fromRaw(initialUser?.gender)?.code.orEmpty(),
+            settings = initialSettings,
+            hasLocationPermission = locationProvider.hasLocationPermission(),
+            hasNotificationPermission = planReminderScheduler.hasNotificationPermission()
+        )
+    )
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
 
-    private var hasSeededDraft = false
+    private var hasSeededDraft = initialUser != null
 
     init {
         observeState()
@@ -123,6 +159,50 @@ class ProfileViewModel(
                         reviewsCount = snapshot.reviewsCount
                     )
                 }
+            }
+        }
+    }
+
+    fun syncSystemPermissions() {
+        val locGranted = locationProvider.hasLocationPermission()
+        val notifGranted = planReminderScheduler.hasNotificationPermission()
+        if (!locGranted) {
+            locationProvider.clearLocation()
+        } else if (_uiState.value.settings.locationEnabled) {
+            locationProvider.refreshLocation()
+        }
+        if (!notifGranted) {
+            planReminderScheduler.cancelAll()
+        }
+        _uiState.update {
+            it.copy(
+                hasLocationPermission = locGranted,
+                hasNotificationPermission = notifGranted
+            )
+        }
+    }
+
+    fun refreshProfile() {
+        if (_uiState.value.isRefreshing || !_uiState.value.isLoggedIn) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
+            try {
+                val favResult = favoritesRepository.refresh()
+                val planResult = plansRepository.refresh()
+                val revResult = reviewsRepository.refreshMyReviews()
+                val failure = favResult.exceptionOrNull()
+                    ?: planResult.exceptionOrNull()
+                    ?: revResult.exceptionOrNull()
+                if (failure != null) {
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = failure.message
+                                ?: "Gagal menyegarkan data profil. Periksa koneksi internet Anda."
+                        )
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isRefreshing = false) }
             }
         }
     }
@@ -201,8 +281,14 @@ class ProfileViewModel(
     fun hasNotificationPermission(): Boolean = planReminderScheduler.hasNotificationPermission()
 
     fun toggleLocation(enabled: Boolean) {
-        _uiState.update { it.copy(settings = it.settings.copy(locationEnabled = enabled)) }
-        if (enabled && locationProvider.hasLocationPermission()) {
+        val hasPerm = locationProvider.hasLocationPermission()
+        _uiState.update {
+            it.copy(
+                settings = it.settings.copy(locationEnabled = enabled),
+                hasLocationPermission = hasPerm
+            )
+        }
+        if (enabled && hasPerm) {
             locationProvider.refreshLocation()
         } else if (!enabled) {
             locationProvider.clearLocation()
@@ -220,7 +306,13 @@ class ProfileViewModel(
     }
 
     fun togglePlanReminders(enabled: Boolean) {
-        _uiState.update { it.copy(settings = it.settings.copy(planRemindersEnabled = enabled)) }
+        val hasPerm = planReminderScheduler.hasNotificationPermission()
+        _uiState.update {
+            it.copy(
+                settings = it.settings.copy(planRemindersEnabled = enabled),
+                hasNotificationPermission = hasPerm
+            )
+        }
         if (!enabled) {
             planReminderScheduler.cancelAll()
         }
@@ -231,6 +323,7 @@ class ProfileViewModel(
 
     fun saveProfile() {
         val state = _uiState.value
+        if (state.isSaving) return
         val (validated, errors) = ProfileValidator.validate(
             fullName = state.draftFullName,
             phone = state.draftPhone,
@@ -243,7 +336,8 @@ class ProfileViewModel(
             _uiState.update {
                 it.copy(
                     fieldErrors = errors,
-                    errorMessage = errors.firstErrorMessage
+                    errorMessage = errors.firstErrorMessage,
+                    validationErrorTick = it.validationErrorTick + 1
                 )
             }
             return
@@ -291,6 +385,7 @@ class ProfileViewModel(
     }
 
     fun uploadAvatar(uri: String) {
+        if (_uiState.value.isSaving) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             val result = profileRepository.updateAvatar(uri)
@@ -310,6 +405,7 @@ class ProfileViewModel(
     }
 
     fun uploadAvatarBytes(bytes: ByteArray, declaredMimeType: String?) {
+        if (_uiState.value.isSaving) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             val result = profileRepository.uploadAvatar(bytes, declaredMimeType)
@@ -329,6 +425,7 @@ class ProfileViewModel(
     }
 
     fun removeAvatar() {
+        if (_uiState.value.isSaving) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             val result = profileRepository.removeAvatar()
@@ -353,9 +450,12 @@ class ProfileViewModel(
     }
 
     fun changePassword(currentPassword: String, newPassword: String, confirmPassword: String) {
+        if (_uiState.value.isSaving) return
+        val passwordCheck = AuthValidator.evaluatePassword(newPassword)
         val validationError = when {
             currentPassword.isBlank() -> "Kata sandi saat ini wajib diisi."
-            newPassword.length < 8 -> "Kata sandi baru minimal 8 karakter."
+            !passwordCheck.isValid -> passwordCheck.firstErrorMessage
+                ?: "Pastikan seluruh kriteria kata sandi baru terpenuhi."
             newPassword != confirmPassword -> "Konfirmasi kata sandi baru tidak cocok."
             currentPassword == newPassword -> "Kata sandi baru harus berbeda dari kata sandi saat ini."
             else -> null
@@ -392,6 +492,7 @@ class ProfileViewModel(
     }
 
     fun deleteAccount(confirmationText: String) {
+        if (_uiState.value.isSaving) return
         if (!confirmationText.trim().equals(DELETE_CONFIRM_KEYWORD, ignoreCase = true)) {
             _uiState.update {
                 it.copy(dialogErrorMessage = "Ketik \"$DELETE_CONFIRM_KEYWORD\" untuk mengonfirmasi penghapusan akun.")
@@ -431,10 +532,29 @@ class ProfileViewModel(
     }
 
     fun signOut() {
+        if (_uiState.value.isSigningOut) return
         viewModelScope.launch {
+            _uiState.update { it.copy(isSigningOut = true, errorMessage = null) }
             planReminderScheduler.cancelAll()
-            authRepository.signOut()
-            _uiState.update { it.copy(signedOut = true) }
+            val result = authRepository.signOut()
+            result.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isSigningOut = false,
+                            signedOut = true
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isSigningOut = false,
+                            errorMessage = error.message ?: "Gagal keluar dari akun."
+                        )
+                    }
+                }
+            )
         }
     }
 
@@ -464,6 +584,10 @@ class ProfileViewModel(
 
     fun consumeSignedOut() {
         _uiState.update { it.copy(signedOut = false) }
+    }
+
+    fun clearDialogError() {
+        _uiState.update { it.copy(dialogErrorMessage = null) }
     }
 
     fun clearError() {

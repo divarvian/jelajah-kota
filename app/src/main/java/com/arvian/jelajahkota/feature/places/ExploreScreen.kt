@@ -19,25 +19,36 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -48,8 +59,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,9 +70,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -71,12 +88,18 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaAsyncImage
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
+import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTab
+import com.arvian.jelajahkota.core.designsystem.component.formatRating
 import com.arvian.jelajahkota.core.designsystem.theme.DarkText
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
-import com.arvian.jelajahkota.core.designsystem.theme.StarYellow
 import com.arvian.jelajahkota.core.designsystem.theme.White
+import com.arvian.jelajahkota.core.designsystem.theme.starAccentColor
 import com.arvian.jelajahkota.core.domain.model.Place
+import com.arvian.jelajahkota.navigation.AppSnackbarRequest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 @Composable
 fun ExploreRoute(
@@ -84,9 +107,16 @@ fun ExploreRoute(
     onNavigateToPlaceDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
-    onShowMessage: (String) -> Unit = {}
+    reselectEvents: Flow<JelajahKotaTab> = emptyFlow(),
+    onShowMessage: (String) -> Unit = {},
+    onShowSnackbar: (AppSnackbarRequest) -> Unit = { onShowMessage(it.message) }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val gridState = rememberLazyGridState()
+    val categoryRowState = rememberLazyListState()
+    val cityRowState = rememberLazyListState()
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -98,14 +128,84 @@ fun ExploreRoute(
         }
     }
 
+    LaunchedEffect(reselectEvents) {
+        reselectEvents.collect { tab ->
+            if (tab == JelajahKotaTab.EKSPLORASI) {
+                gridState.animateScrollToItem(0)
+            }
+        }
+    }
+
+    LaunchedEffect(uiState.scrollToTopToken) {
+        if (uiState.scrollToTopToken > 0L) {
+            gridState.scrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(uiState.focusSearchToken) {
+        if (uiState.focusSearchToken > 0L) {
+            delay(120L)
+            runCatching {
+                searchFocusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        }
+    }
+
+    LaunchedEffect(uiState.selectedCategory, uiState.availableCategories) {
+        val target = uiState.selectedCategory ?: "Semua"
+        val index = uiState.availableCategories.indexOfFirst { it.equals(target, ignoreCase = true) }
+        if (index >= 0) {
+            categoryRowState.animateScrollToItem(index)
+        }
+    }
+
+    LaunchedEffect(uiState.selectedCity, uiState.availableCities) {
+        val target = uiState.selectedCity ?: "Semua"
+        val index = uiState.availableCities.indexOfFirst { it.equals(target, ignoreCase = true) }
+        if (index >= 0) {
+            cityRowState.animateScrollToItem(index)
+        }
+    }
+
+    LaunchedEffect(uiState.errorMessage) {
+        val error = uiState.errorMessage ?: return@LaunchedEffect
+        viewModel.consumeErrorMessage()
+        onShowSnackbar(
+            AppSnackbarRequest(
+                message = error,
+                actionLabel = "Coba Lagi",
+                onAction = viewModel::onRefresh
+            )
+        )
+    }
+
+    LaunchedEffect(uiState.infoMessage) {
+        val info = uiState.infoMessage ?: return@LaunchedEffect
+        viewModel.consumeInfoMessage()
+        onShowMessage(info)
+    }
+
     ExploreScreen(
         uiState = uiState,
+        gridState = gridState,
+        categoryRowState = categoryRowState,
+        cityRowState = cityRowState,
+        searchFocusRequester = searchFocusRequester,
         onSearchQueryChange = viewModel::onSearchQueryChanged,
         onCitySelected = viewModel::onCitySelected,
         onCategorySelected = viewModel::onCategorySelected,
         onSortOptionSelected = { option ->
-            if (option == ExploreSortOption.NEAREST && !viewModel.hasLocationPermission()) {
-                locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (option == ExploreSortOption.NEAREST) {
+                when {
+                    !viewModel.hasLocationPermission() -> {
+                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                    !viewModel.isLocationPreferenceEnabled() -> {
+                        viewModel.onLocationPermissionGrantedForNearest()
+                    }
+                    else -> viewModel.onSortOptionSelected(option)
+                }
             } else {
                 viewModel.onSortOptionSelected(option)
             }
@@ -131,6 +231,10 @@ fun ExploreScreen(
     onResetFilters: () -> Unit,
     onPlaceClick: (Place) -> Unit,
     modifier: Modifier = Modifier,
+    gridState: LazyGridState = rememberLazyGridState(),
+    categoryRowState: LazyListState = rememberLazyListState(),
+    cityRowState: LazyListState = rememberLazyListState(),
+    searchFocusRequester: FocusRequester = remember { FocusRequester() },
     onRefresh: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp
 ) {
@@ -143,6 +247,7 @@ fun ExploreScreen(
             .fillMaxSize()
             .background(colorScheme.background)
             .statusBarsPadding()
+            .imePadding()
     ) {
         Column(
             modifier = Modifier
@@ -177,11 +282,11 @@ fun ExploreScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 14.dp, end = 6.dp)
+                        .padding(start = 14.dp, end = 2.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Search,
-                        contentDescription = "Cari",
+                        contentDescription = null,
                         tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
@@ -202,7 +307,9 @@ fun ExploreScreen(
                         keyboardActions = KeyboardActions(
                             onSearch = { focusManager.clearFocus() }
                         ),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(searchFocusRequester),
                         decorationBox = { innerTextField ->
                             Box(
                                 contentAlignment = Alignment.CenterStart,
@@ -230,7 +337,7 @@ fun ExploreScreen(
                     ) {
                         IconButton(
                             onClick = { onSearchQueryChange("") },
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Clear,
@@ -246,6 +353,8 @@ fun ExploreScreen(
 
         // Category Filter Chips
         LazyRow(
+            state = categoryRowState,
+            modifier = Modifier.selectableGroup(),
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -253,29 +362,37 @@ fun ExploreScreen(
                 val isSelected = (uiState.selectedCategory == category) ||
                     (uiState.selectedCategory == null && category == "Semua")
 
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isSelected) colorScheme.primary else colorScheme.surfaceVariant,
+                Box(
                     modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .padding(vertical = 4.dp)
                         .clip(RoundedCornerShape(20.dp))
-                        .clickable { onCategorySelected(category) }
+                        .background(if (isSelected) colorScheme.primary else colorScheme.surfaceVariant)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.Tab,
+                            onClick = { onCategorySelected(category) }
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = category,
                         fontFamily = Lato,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         fontSize = 12.sp,
-                        color = if (isSelected) colorScheme.onPrimary else colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        color = if (isSelected) colorScheme.onPrimary else colorScheme.onSurface
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(2.dp))
 
         // City Filter Chips
         LazyRow(
+            state = cityRowState,
+            modifier = Modifier.selectableGroup(),
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -285,6 +402,8 @@ fun ExploreScreen(
 
                 Box(
                     modifier = Modifier
+                        .heightIn(min = 42.dp)
+                        .padding(vertical = 4.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .border(
                             width = 1.dp,
@@ -292,13 +411,18 @@ fun ExploreScreen(
                             shape = RoundedCornerShape(16.dp)
                         )
                         .background(if (isSelected) colorScheme.primaryContainer else colorScheme.surface)
-                        .clickable { onCitySelected(city) }
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.Tab,
+                            onClick = { onCitySelected(city) }
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = city,
                         fontFamily = Lato,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         fontSize = 12.sp,
                         color = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurface
                     )
@@ -306,30 +430,54 @@ fun ExploreScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         // Result Status & Control Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp),
+                .padding(horizontal = 20.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "${uiState.filteredPlaces.size} Destinasi Ditemukan",
-                fontFamily = Lato,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                color = colorScheme.onBackground
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = "${uiState.filteredPlaces.size} Destinasi",
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (uiState.hasActiveFilters) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    TextButton(
+                        onClick = onResetFilters,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Reset",
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = colorScheme.primary
+                        )
+                    }
+                }
+            }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showSortMenu = true }
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.DropdownList) { showSortMenu = true }
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -337,8 +485,15 @@ fun ExploreScreen(
                             text = uiState.selectedSortOption.label,
                             fontFamily = Lato,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Bold,
                             color = colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Ubah urutan",
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
@@ -366,7 +521,7 @@ fun ExploreScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(2.dp))
 
                 IconButton(
                     onClick = { onToggleView(!uiState.isGridView) },
@@ -382,7 +537,7 @@ fun ExploreScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         if (uiState.isLoading) {
             Box(
@@ -391,78 +546,95 @@ fun ExploreScreen(
             ) {
                 CircularProgressIndicator(color = colorScheme.primary)
             }
-        } else if (uiState.filteredPlaces.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 32.dp, end = 32.dp, top = 32.dp, bottom = bottomContentPadding + 32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Rounded.SearchOff,
-                        contentDescription = null,
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Destinasi Tidak Ditemukan",
-                        fontFamily = JosefinSans,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        color = colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Tidak ada destinasi yang cocok dengan filter atau kata kunci Anda.",
-                        fontFamily = Lato,
-                        fontSize = 13.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(18.dp))
-                    JelajahKotaPrimaryButton(
-                        text = "Reset Semua Filter",
-                        onClick = onResetFilters,
-                        modifier = Modifier.width(200.dp)
-                    )
-                }
-            }
         } else {
             PullToRefreshBox(
                 isRefreshing = uiState.isRefreshing,
                 onRefresh = onRefresh,
                 modifier = Modifier.fillMaxSize()
             ) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(if (uiState.isGridView) 2 else 1),
-                    contentPadding = PaddingValues(
-                        start = 20.dp,
-                        end = 20.dp,
-                        top = 8.dp,
-                        bottom = bottomContentPadding + 16.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(uiState.filteredPlaces, key = { it.id }) { place ->
-                        val distanceLabel = uiState.userLocation?.let { loc ->
-                            place.distanceKmFrom(loc.latitude, loc.longitude)?.let(Place::formatDistanceLabel)
-                        }
-                        if (uiState.isGridView) {
-                            ExploreGridCard(
-                                place = place,
-                                distanceLabel = distanceLabel,
-                                onClick = { onPlaceClick(place) }
-                            )
-                        } else {
-                            ExploreListCard(
-                                place = place,
-                                distanceLabel = distanceLabel,
-                                onClick = { onPlaceClick(place) }
-                            )
+                if (uiState.filteredPlaces.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(
+                                start = 32.dp,
+                                end = 32.dp,
+                                top = 48.dp,
+                                bottom = bottomContentPadding + 32.dp
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SearchOff,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (uiState.allPlaces.isEmpty()) {
+                                "Katalog Belum Tersedia"
+                            } else {
+                                "Destinasi Tidak Ditemukan"
+                            },
+                            fontFamily = JosefinSans,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = colorScheme.onBackground,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (uiState.allPlaces.isEmpty()) {
+                                "Tarik ke bawah untuk memuat ulang katalog destinasi."
+                            } else {
+                                "Tidak ada destinasi yang cocok dengan filter atau kata kunci Anda."
+                            },
+                            fontFamily = Lato,
+                            fontSize = 13.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                        JelajahKotaPrimaryButton(
+                            text = if (uiState.allPlaces.isEmpty()) "Muat Ulang" else "Reset Semua Filter",
+                            onClick = if (uiState.allPlaces.isEmpty()) onRefresh else onResetFilters,
+                            modifier = Modifier.width(200.dp)
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(if (uiState.isGridView) 2 else 1),
+                        contentPadding = PaddingValues(
+                            start = 20.dp,
+                            end = 20.dp,
+                            top = 8.dp,
+                            bottom = bottomContentPadding + 16.dp
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(uiState.filteredPlaces, key = { it.id }) { place ->
+                            val distanceLabel = uiState.userLocation?.let { loc ->
+                                place.distanceKmFrom(loc.latitude, loc.longitude)?.let(Place::formatDistanceLabel)
+                            }
+                            if (uiState.isGridView) {
+                                ExploreGridCard(
+                                    place = place,
+                                    distanceLabel = distanceLabel,
+                                    onClick = { onPlaceClick(place) }
+                                )
+                            } else {
+                                ExploreListCard(
+                                    place = place,
+                                    distanceLabel = distanceLabel,
+                                    onClick = { onPlaceClick(place) }
+                                )
+                            }
                         }
                     }
                 }
@@ -478,6 +650,7 @@ private fun ExploreGridCard(
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val starColor = starAccentColor()
 
     Surface(
         onClick = onClick,
@@ -502,7 +675,7 @@ private fun ExploreGridCard(
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = White.copy(alpha = 0.92f),
+                    color = colorScheme.surface.copy(alpha = 0.90f),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
@@ -514,17 +687,17 @@ private fun ExploreGridCard(
                         if (place.hasLiveRating) {
                             Icon(
                                 imageVector = Icons.Default.Star,
-                                contentDescription = "Rating",
-                                tint = StarYellow,
+                                contentDescription = null,
+                                tint = starColor,
                                 modifier = Modifier.size(12.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "${place.rating}",
+                                text = formatRating(place.rating.toFloat()),
                                 fontFamily = Lato,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
-                                color = DarkText
+                                color = colorScheme.onSurface
                             )
                         } else {
                             Text(
@@ -532,7 +705,7 @@ private fun ExploreGridCard(
                                 fontFamily = Lato,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp,
-                                color = DarkText
+                                color = colorScheme.onSurface
                             )
                         }
                     }
@@ -540,7 +713,7 @@ private fun ExploreGridCard(
 
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = DarkText.copy(alpha = 0.68f),
+                    color = DarkText.copy(alpha = 0.72f),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(8.dp)
@@ -548,9 +721,11 @@ private fun ExploreGridCard(
                     Text(
                         text = if (!distanceLabel.isNullOrBlank()) "${place.city} • $distanceLabel" else place.city,
                         fontFamily = Lato,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
                         color = White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -617,6 +792,7 @@ private fun ExploreListCard(
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val starColor = starAccentColor()
 
     Surface(
         onClick = onClick,
@@ -655,7 +831,7 @@ private fun ExploreListCard(
                         text = if (!distanceLabel.isNullOrBlank()) "${place.city} • $distanceLabel" else place.city,
                         fontFamily = Lato,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -666,13 +842,13 @@ private fun ExploreListCard(
                         if (place.hasLiveRating) {
                             Icon(
                                 imageVector = Icons.Default.Star,
-                                contentDescription = "Rating",
-                                tint = StarYellow,
+                                contentDescription = null,
+                                tint = starColor,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(2.dp))
                             Text(
-                                text = "${place.rating} (${place.reviewCount})",
+                                text = "${formatRating(place.rating.toFloat())} (${place.reviewCount})",
                                 fontFamily = Lato,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
@@ -682,7 +858,7 @@ private fun ExploreListCard(
                             Text(
                                 text = "Baru",
                                 fontFamily = Lato,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
                                 color = colorScheme.onSurfaceVariant
                             )

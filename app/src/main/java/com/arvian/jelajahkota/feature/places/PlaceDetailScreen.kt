@@ -2,7 +2,6 @@ package com.arvian.jelajahkota.feature.places
 
 import android.content.Intent
 import android.net.Uri
-import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,66 +14,81 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.Directions
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arvian.jelajahkota.core.designsystem.component.AuthRequiredDialog
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaAsyncImage
+import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaOutlinedButton
+import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
+import com.arvian.jelajahkota.core.designsystem.component.LightboxPhotoItem
+import com.arvian.jelajahkota.core.designsystem.component.PhotoLightboxDialog
+import com.arvian.jelajahkota.core.designsystem.component.RatingStarsBar
+import com.arvian.jelajahkota.core.designsystem.component.formatRating
 import com.arvian.jelajahkota.core.designsystem.theme.DarkText
 import com.arvian.jelajahkota.core.designsystem.theme.HeartRed
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
-import com.arvian.jelajahkota.core.designsystem.theme.StarYellow
 import com.arvian.jelajahkota.core.designsystem.theme.White
-import java.util.Locale
-import kotlin.math.roundToInt
+import com.arvian.jelajahkota.core.designsystem.theme.starAccentColor
+import com.arvian.jelajahkota.navigation.AppSnackbarRequest
+import com.arvian.jelajahkota.navigation.PendingPostAuthAction
 
 @Composable
 fun PlaceDetailRoute(
@@ -85,28 +99,67 @@ fun PlaceDetailRoute(
     onNavigateToReviews: (String) -> Unit = {},
     onNavigateToGallery: ((String) -> Unit)? = null,
     onNavigateToSignIn: () -> Unit = {},
-    onShowMessage: (String) -> Unit = {}
+    pendingPostAuthAction: PendingPostAuthAction? = null,
+    onSetPendingPostAuthAction: (PendingPostAuthAction?) -> Unit = {},
+    onConsumePendingPostAuthAction: (PendingPostAuthAction) -> Boolean = { false },
+    onShowMessage: (String) -> Unit = {},
+    onShowSnackbar: (AppSnackbarRequest) -> Unit = { onShowMessage(it.message) }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var pendingAuthAction by remember { mutableStateOf<String?>(null) }
+    var pendingAuthReason by remember { mutableStateOf<String?>(null) }
+    var pendingActionToSave by remember { mutableStateOf<PendingPostAuthAction?>(null) }
 
-    androidx.compose.runtime.LaunchedEffect(uiState.errorMessage) {
-        val error = uiState.errorMessage
-        if (error != null) {
-            viewModel.consumeErrorMessage()
-            onShowMessage(error)
+    LaunchedEffect(uiState.errorMessage) {
+        val error = uiState.errorMessage ?: return@LaunchedEffect
+        viewModel.consumeErrorMessage()
+        onShowSnackbar(
+            AppSnackbarRequest(
+                message = error,
+                actionLabel = "Coba Lagi",
+                onAction = viewModel::onRefresh
+            )
+        )
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage ?: return@LaunchedEffect
+        viewModel.consumeStatusMessage()
+        onShowMessage(msg)
+    }
+
+    // Resume interrupted Guest action automatically once authenticated.
+    LaunchedEffect(uiState.isLoggedIn, pendingPostAuthAction, uiState.place?.id) {
+        val placeId = uiState.place?.id ?: return@LaunchedEffect
+        if (!uiState.isLoggedIn) return@LaunchedEffect
+        when (val pending = pendingPostAuthAction) {
+            is PendingPostAuthAction.ToggleFavorite -> {
+                if (pending.placeId == placeId && onConsumePendingPostAuthAction(pending)) {
+                    if (!uiState.isFavorite) {
+                        viewModel.toggleFavorite()
+                    }
+                }
+            }
+            is PendingPostAuthAction.OpenSchedule -> {
+                if (pending.placeId == placeId && onConsumePendingPostAuthAction(pending)) {
+                    onNavigateToSchedule()
+                }
+            }
+            else -> Unit
         }
     }
 
     PlaceDetailScreen(
         uiState = uiState,
         onNavigateBack = onNavigateBack,
+        onRefresh = viewModel::onRefresh,
         onToggleFavorite = {
+            val placeId = uiState.place?.id ?: return@PlaceDetailScreen
             if (uiState.isLoggedIn) {
                 viewModel.toggleFavorite()
             } else {
-                pendingAuthAction = "menyimpan destinasi ke daftar favorit"
+                pendingActionToSave = PendingPostAuthAction.ToggleFavorite(placeId)
+                pendingAuthReason = "menyimpan destinasi ke daftar favorit"
             }
         },
         onToggleDescription = viewModel::toggleDescriptionExpanded,
@@ -120,13 +173,19 @@ fun PlaceDetailRoute(
                     "Yuk kunjungi ${place.name} di ${place.location}! Harga tiket: ${place.ticketPrice}. Temukan destinasi menarik lainnya di JelajahKota."
                 )
             }
-            context.startActivity(Intent.createChooser(shareIntent, "Bagikan destinasi"))
+            runCatching {
+                context.startActivity(Intent.createChooser(shareIntent, "Bagikan destinasi"))
+            }.onFailure {
+                onShowMessage("Tidak ada aplikasi untuk membagikan destinasi ini.")
+            }
         },
         onPlanClick = {
+            val placeId = uiState.place?.id ?: return@PlaceDetailScreen
             if (uiState.isLoggedIn) {
                 onNavigateToSchedule()
             } else {
-                pendingAuthAction = "menjadwalkan rencana kunjungan"
+                pendingActionToSave = PendingPostAuthAction.OpenSchedule(placeId)
+                pendingAuthReason = "menjadwalkan rencana kunjungan"
             }
         },
         onOpenMapsClick = {
@@ -146,7 +205,11 @@ fun PlaceDetailRoute(
                 } else {
                     "https://www.google.com/maps/search/?api=1&query=$encodedName".toUri()
                 }
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, webUri))
+                }.onFailure {
+                    onShowMessage("Tidak ada aplikasi peta atau peramban yang tersedia.")
+                }
             }
         },
         onNavigateToReviews = { uiState.place?.id?.let(onNavigateToReviews) },
@@ -156,19 +219,25 @@ fun PlaceDetailRoute(
         modifier = modifier
     )
 
-    val authReason = pendingAuthAction
+    val authReason = pendingAuthReason
     if (authReason != null) {
         AuthRequiredDialog(
             actionLabel = authReason,
             onConfirmSignIn = {
-                pendingAuthAction = null
+                onSetPendingPostAuthAction(pendingActionToSave)
+                pendingAuthReason = null
+                pendingActionToSave = null
                 onNavigateToSignIn()
             },
-            onDismiss = { pendingAuthAction = null }
+            onDismiss = {
+                pendingAuthReason = null
+                pendingActionToSave = null
+            }
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaceDetailScreen(
     uiState: PlaceDetailUiState,
@@ -178,13 +247,16 @@ fun PlaceDetailScreen(
     onShareClick: () -> Unit,
     onPlanClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onRefresh: () -> Unit = {},
     onOpenMapsClick: () -> Unit = {},
     onNavigateToReviews: () -> Unit = {},
     onNavigateToGallery: (() -> Unit)? = null
 ) {
     val place = uiState.place
     val colorScheme = MaterialTheme.colorScheme
-    var previewPhotoMedia by remember { mutableStateOf<PlaceGalleryMedia?>(null) }
+    val starColor = starAccentColor()
+    var lightboxStartIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var isDescriptionOverflowing by remember(place?.id, place?.description) { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -198,34 +270,42 @@ fun PlaceDetailScreen(
                 if (place != null) {
                     IconButton(
                         onClick = onToggleFavorite,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.surfaceVariant)
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(
-                            imageVector = if (uiState.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = if (uiState.isFavorite) "Hapus dari favorit" else "Tambah ke favorit",
-                            tint = if (uiState.isFavorite) HeartRed else colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = if (uiState.isFavorite) "Hapus dari favorit" else "Tambah ke favorit",
+                                tint = if (uiState.isFavorite) HeartRed else colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
-
-                    Spacer(modifier = Modifier.width(6.dp))
 
                     IconButton(
                         onClick = onShareClick,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.surfaceVariant)
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = "Bagikan destinasi",
-                            tint = colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Bagikan destinasi",
+                                tint = colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -244,18 +324,41 @@ fun PlaceDetailScreen(
         }
 
         if (place == null) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
+                    .padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
-                    text = "Destinasi tidak ditemukan.",
+                    text = "Destinasi Tidak Ditemukan",
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = colorScheme.onBackground,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Data destinasi belum tersedia atau sedang tidak terjangkau.",
                     fontFamily = Lato,
-                    fontSize = 15.sp,
-                    color = colorScheme.onSurfaceVariant
+                    fontSize = 13.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                JelajahKotaPrimaryButton(
+                    text = "Coba Lagi",
+                    onClick = onRefresh,
+                    modifier = Modifier.width(180.dp)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                JelajahKotaOutlinedButton(
+                    text = "Kembali",
+                    onClick = onNavigateBack,
+                    modifier = Modifier.width(180.dp)
                 )
             }
             return
@@ -263,448 +366,544 @@ fun PlaceDetailScreen(
 
         val galleryMedia = uiState.galleryMedia
 
-        Column(
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = onRefresh,
             modifier = Modifier
+                .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(250.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable {
-                        if (onNavigateToGallery != null) {
-                            onNavigateToGallery()
-                        } else {
-                            previewPhotoMedia = PlaceGalleryMedia(
-                                key = "hero_${place.id}",
-                                imageUrl = place.imageUrl,
-                                drawableResId = place.imageResId
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+            ) {
+                // Hero Image -> opens swipeable + pinch-zoomable official Lightbox
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(250.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable(role = Role.Image) {
+                            if (galleryMedia.isNotEmpty()) {
+                                lightboxStartIndex = 0
+                            }
+                        }
+                ) {
+                    JelajahKotaAsyncImage(
+                        imageUrl = place.imageUrl,
+                        fallbackResId = place.imageResId,
+                        contentDescription = "Foto utama ${place.name}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = DarkText.copy(alpha = 0.74f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CameraAlt,
+                                contentDescription = null,
+                                tint = White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "${galleryMedia.size} Foto Resmi",
+                                fontFamily = Lato,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = White
                             )
                         }
                     }
-            ) {
-                JelajahKotaAsyncImage(
-                    imageUrl = place.imageUrl,
-                    fallbackResId = place.imageResId,
-                    contentDescription = place.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = place.category,
+                            fontFamily = Lato,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.LocationOn,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = place.city,
+                            fontFamily = Lato,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onBackground
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = place.name,
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 24.sp,
+                    color = colorScheme.onBackground
                 )
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = DarkText.copy(alpha = 0.72f),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(12.dp)
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Quick Info Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    Surface(
+                        onClick = onNavigateToReviews,
+                        shape = RoundedCornerShape(14.dp),
+                        color = colorScheme.surfaceVariant,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CameraAlt,
-                            contentDescription = null,
-                            tint = White,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "${galleryMedia.size} Foto",
-                            fontFamily = Lato,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = White
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = place.category,
-                        fontFamily = Lato,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.LocationOn,
-                        contentDescription = "Lokasi",
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = place.city,
-                        fontFamily = Lato,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colorScheme.onBackground
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = place.name,
-                fontFamily = JosefinSans,
-                fontWeight = FontWeight.Bold,
-                fontSize = 24.sp,
-                color = colorScheme.onBackground
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Quick Info Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onNavigateToReviews)
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = "Rating",
-                                tint = StarYellow,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = starColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = if (uiState.reviewsCount > 0 && uiState.effectiveRating > 0.0) {
+                                        formatRating(uiState.effectiveRating.toFloat())
+                                    } else {
+                                        "Baru"
+                                    },
+                                    fontFamily = Lato,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = colorScheme.onSurface
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = if (uiState.reviewsCount > 0 && uiState.effectiveRating > 0.0) {
-                                    String.format(Locale.US, "%.1f", uiState.effectiveRating)
-                                } else {
-                                    "Baru"
-                                },
+                                text = if (uiState.reviewsCount > 0) "${uiState.reviewsCount} Ulasan" else "Beri Ulasan",
                                 fontFamily = Lato,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = colorScheme.onSurface
+                                fontSize = 10.sp,
+                                color = colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+
+                    QuickInfoBadge(
+                        icon = Icons.Rounded.Schedule,
+                        label = "Durasi",
+                        value = place.duration,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    val displayTicket = place.ticketPrice.substringBefore("/").substringBefore("(").trim()
+                    QuickInfoBadge(
+                        icon = Icons.Rounded.ConfirmationNumber,
+                        label = "Tiket",
+                        value = displayTicket,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    QuickInfoBadge(
+                        icon = Icons.Rounded.AccessTime,
+                        label = "Jam Buka",
+                        value = place.openingHours.substringBefore("(").trim(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Location, Operational Schedule & Direct Google Maps Action Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = place.location,
+                                    fontFamily = Lato,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val distance = uiState.distanceLabel
+                                if (!distance.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "$distance dari lokasimu",
+                                        fontFamily = Lato,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = colorScheme.primary
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Surface(
+                                onClick = onOpenMapsClick,
+                                shape = RoundedCornerShape(12.dp),
+                                color = colorScheme.primaryContainer,
+                                modifier = Modifier.heightIn(min = 40.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Directions,
+                                        contentDescription = "Buka rute di peta",
+                                        tint = colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Peta",
+                                        fontFamily = Lato,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        if (place.operationalDays.isNotBlank() || place.openingHours.isNotBlank()) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                thickness = 0.5.dp,
+                                color = colorScheme.outlineVariant
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CalendarToday,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                val scheduleText = listOf(
+                                    place.operationalDays.trim(),
+                                    place.openingHours.trim()
+                                ).filter { it.isNotBlank() }.joinToString(" • ")
+                                Text(
+                                    text = scheduleText,
+                                    fontFamily = Lato,
+                                    fontSize = 12.sp,
+                                    color = colorScheme.onSurfaceVariant,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = "Tentang Tempat Ini",
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = colorScheme.onBackground
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = place.description.ifEmpty {
+                        "Destinasi wisata unggulan yang menawarkan keindahan panorama, nilai sejarah, serta atmosfer ramah bagi wisatawan."
+                    },
+                    fontFamily = Lato,
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = if (uiState.isDescriptionExpanded) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { result ->
+                        if (!uiState.isDescriptionExpanded) {
+                            isDescriptionOverflowing = result.hasVisualOverflow
+                        }
+                    }
+                )
+
+                if (isDescriptionOverflowing || uiState.isDescriptionExpanded) {
+                    TextButton(
+                        onClick = onToggleDescription,
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
+                    ) {
                         Text(
-                            text = if (uiState.reviewsCount > 0) "${uiState.reviewsCount} Ulasan" else "Beri Ulasan",
+                            text = if (uiState.isDescriptionExpanded) "Sembunyikan" else "Baca Selengkapnya...",
                             fontFamily = Lato,
-                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
                             color = colorScheme.primary
                         )
                     }
                 }
 
-                QuickInfoBadge(
-                    icon = Icons.Rounded.Schedule,
-                    label = "Durasi",
-                    value = place.duration,
-                    modifier = Modifier.weight(1f)
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Official Photo Gallery
+                Text(
+                    text = "Foto Destinasi",
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = colorScheme.onBackground
                 )
 
-                val displayTicket = place.ticketPrice.substringBefore("/").substringBefore("(").trim()
-                QuickInfoBadge(
-                    icon = Icons.Rounded.ConfirmationNumber,
-                    label = "Tiket",
-                    value = displayTicket,
-                    modifier = Modifier.weight(1f)
-                )
+                Spacer(modifier = Modifier.height(10.dp))
 
-                QuickInfoBadge(
-                    icon = Icons.Rounded.AccessTime,
-                    label = "Buka",
-                    value = place.openingHours.substringBefore("(").trim(),
-                    modifier = Modifier.weight(1f)
-                )
-            }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(galleryMedia, key = { _, media -> media.key }) { index, media ->
+                        Box(
+                            modifier = Modifier
+                                .size(100.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(role = Role.Image) { lightboxStartIndex = index }
+                        ) {
+                            JelajahKotaAsyncImage(
+                                imageUrl = media.imageUrl,
+                                fallbackResId = media.drawableResId,
+                                contentDescription = "Foto ${index + 1} ${place.name}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
 
-            Spacer(modifier = Modifier.height(16.dp))
+                // Separate honest link to Visitor Photo Gallery
+                if (onNavigateToGallery != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Surface(
+                        onClick = onNavigateToGallery,
+                        shape = RoundedCornerShape(14.dp),
+                        color = colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoLibrary,
+                                    contentDescription = null,
+                                    tint = colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (uiState.visitorPhotosCount > 0) {
+                                        "Galeri Pengunjung (${uiState.visitorPhotosCount} foto)"
+                                    } else {
+                                        "Galeri Pengunjung"
+                                    },
+                                    fontFamily = Lato,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (uiState.visitorPhotosCount > 0) {
+                                        "Lihat foto dari sesama wisatawan atau unggah fotomu"
+                                    } else {
+                                        "Jadilah yang pertama membagikan foto dari tempat ini"
+                                    },
+                                    fontFamily = Lato,
+                                    fontSize = 11.sp,
+                                    color = colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
 
-            // Location & Direct Google Maps Action Card
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+                Spacer(modifier = Modifier.height(20.dp))
+
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.LocationOn,
-                        contentDescription = null,
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = place.location,
-                            fontFamily = Lato,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val distance = uiState.distanceLabel
-                        if (!distance.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "$distance dari lokasimu",
-                                fontFamily = Lato,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
-                                color = colorScheme.primary
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Surface(
-                        onClick = onOpenMapsClick,
-                        shape = RoundedCornerShape(12.dp),
-                        color = colorScheme.primaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Directions,
-                                contentDescription = "Buka rute di peta",
-                                tint = colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Peta",
-                                fontFamily = Lato,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text(
-                text = "Tentang Tempat Ini",
-                fontFamily = JosefinSans,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
-                color = colorScheme.onBackground
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = place.description.ifEmpty {
-                    "Destinasi wisata unggulan yang menawarkan keindahan panorama, nilai sejarah, serta atmosfer ramah bagi wisatawan."
-                },
-                fontFamily = Lato,
-                fontSize = 14.sp,
-                lineHeight = 22.sp,
-                color = colorScheme.onSurfaceVariant,
-                maxLines = if (uiState.isDescriptionExpanded) Int.MAX_VALUE else 3,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = if (uiState.isDescriptionExpanded) "Sembunyikan" else "Baca Selengkapnya...",
-                fontFamily = Lato,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = colorScheme.primary,
-                modifier = Modifier
-                    .clickable(onClick = onToggleDescription)
-                    .padding(vertical = 4.dp)
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Galeri Foto
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Galeri Foto",
-                    fontFamily = JosefinSans,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = colorScheme.onBackground
-                )
-                if (onNavigateToGallery != null) {
                     Text(
-                        text = "Galeri Pengunjung >",
-                        fontFamily = Lato,
+                        text = "Ulasan Pengguna",
+                        fontFamily = JosefinSans,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = colorScheme.primary,
-                        modifier = Modifier
-                            .clickable(onClick = onNavigateToGallery)
-                            .padding(vertical = 4.dp)
+                        fontSize = 18.sp,
+                        color = colorScheme.onBackground,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-            }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(galleryMedia, key = { it.key }) { media ->
-                    Box(
-                        modifier = Modifier
-                            .size(100.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { previewPhotoMedia = media }
+                    TextButton(
+                        onClick = onNavigateToReviews,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                     ) {
-                        JelajahKotaAsyncImage(
-                            imageUrl = media.imageUrl,
-                            fallbackResId = media.drawableResId,
-                            contentDescription = "Foto ${place.name}",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                        Text(
+                            text = if (uiState.reviewsCount > 0) {
+                                "Lihat Semua (${uiState.reviewsCount})"
+                            } else if (uiState.hasUserReview) {
+                                "Edit Ulasan"
+                            } else {
+                                "Tulis Ulasan"
+                            },
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = colorScheme.primary
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Ulasan Pengguna",
-                    fontFamily = JosefinSans,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = colorScheme.onBackground
-                )
-
-                Text(
-                    text = "Lihat Semua (${uiState.reviewsCount}) >",
-                    fontFamily = Lato,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = colorScheme.primary,
-                    modifier = Modifier
-                        .clickable(onClick = onNavigateToReviews)
-                        .padding(vertical = 4.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            val latestReview = uiState.latestReview
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onNavigateToReviews)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    if (latestReview != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = latestReview.authorName,
-                                fontFamily = Lato,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = colorScheme.onSurface
-                            )
-                            Row {
-                                val filledStars = latestReview.rating.roundToInt().coerceIn(1, 5)
-                                repeat(filledStars) {
-                                    Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = null,
-                                        tint = StarYellow,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                }
+                val latestReview = uiState.latestReview
+                Surface(
+                    onClick = onNavigateToReviews,
+                    shape = RoundedCornerShape(16.dp),
+                    color = colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        if (latestReview != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = latestReview.authorName,
+                                    fontFamily = Lato,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                RatingStarsBar(
+                                    rating = latestReview.rating.toFloat(),
+                                    starSize = 13.dp
+                                )
                             }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = latestReview.content,
+                                fontFamily = Lato,
+                                fontSize = 12.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                lineHeight = 18.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                text = "Belum ada ulasan untuk destinasi ini. Ketuk untuk menulis ulasan pertama!",
+                                fontFamily = Lato,
+                                fontSize = 12.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                lineHeight = 18.sp
+                            )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = latestReview.content,
-                            fontFamily = Lato,
-                            fontSize = 12.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            lineHeight = 18.sp,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else {
-                        Text(
-                            text = "Belum ada ulasan untuk destinasi ini. Ketuk untuk menulis ulasan pertama!",
-                            fontFamily = Lato,
-                            fontSize = 12.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            lineHeight = 18.sp
-                        )
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(28.dp))
+            }
         }
 
-        // Fixed Sticky Bottom Bar
+        // Fixed Sticky Bottom Bar — Surface extends cleanly behind navigation bar; inner Column applies insets.
         Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
+            modifier = Modifier.fillMaxWidth(),
             color = colorScheme.surface,
             shadowElevation = 8.dp
         ) {
-            Column {
+            Column(modifier = Modifier.navigationBarsPadding()) {
                 HorizontalDivider(thickness = 0.5.dp, color = colorScheme.outlineVariant)
 
                 Row(
@@ -742,7 +941,7 @@ fun PlaceDetailScreen(
                             contentColor = colorScheme.onPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                        modifier = Modifier.height(48.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
                             text = "Rencanakan",
@@ -757,50 +956,30 @@ fun PlaceDetailScreen(
         }
     }
 
-    val lightboxMedia = previewPhotoMedia
-    if (lightboxMedia != null) {
-        Dialog(
-            onDismissRequest = { previewPhotoMedia = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.92f))
-                    .clickable { previewPhotoMedia = null },
-                contentAlignment = Alignment.Center
-            ) {
-                JelajahKotaAsyncImage(
-                    imageUrl = lightboxMedia.imageUrl,
-                    fallbackResId = lightboxMedia.drawableResId,
-                    contentDescription = "Pratinjau foto ${place?.name.orEmpty()}",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
+    val activeLightboxIndex = lightboxStartIndex
+    val lightboxMedia = uiState.galleryMedia
+    if (activeLightboxIndex != null && place != null && lightboxMedia.isNotEmpty()) {
+        val lightboxItems = remember(lightboxMedia, place.name) {
+            lightboxMedia.mapIndexed { idx, media ->
+                LightboxPhotoItem(
+                    id = media.key,
+                    imageUrl = media.imageUrl,
+                    fallbackResId = media.drawableResId,
+                    caption = "${place.name} • Foto ${idx + 1} dari ${lightboxMedia.size}"
                 )
-                IconButton(
-                    onClick = { previewPhotoMedia = null },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(20.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Tutup pratinjau",
-                        tint = White
-                    )
-                }
             }
         }
+        PhotoLightboxDialog(
+            items = lightboxItems,
+            initialIndex = activeLightboxIndex,
+            onDismiss = { lightboxStartIndex = null }
+        )
     }
 }
 
 @Composable
 private fun QuickInfoBadge(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     value: String,
     modifier: Modifier = Modifier
@@ -815,28 +994,28 @@ private fun QuickInfoBadge(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(12.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = label,
-                    fontFamily = Lato,
-                    fontSize = 11.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.height(2.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
-                text = value,
+                text = value.ifBlank { "-" },
                 fontFamily = Lato,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp,
                 color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = label,
+                fontFamily = Lato,
+                fontSize = 10.sp,
+                color = colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

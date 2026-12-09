@@ -1,5 +1,6 @@
 package com.arvian.jelajahkota.feature.auth
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -12,12 +13,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class OtpVerificationUiState(
     val email: String = "",
     val otpValues: List<String> = List(OTP_LENGTH) { "" },
     val timerSeconds: Int = 120,
     val canResend: Boolean = false,
     val isLoading: Boolean = false,
+    val isResending: Boolean = false,
+    val infoMessage: String? = null,
     val errorMessage: String? = null,
     val isVerified: Boolean = false
 ) {
@@ -55,8 +59,10 @@ class OtpVerificationViewModel(
         _uiState.update { it.copy(timerSeconds = 120, canResend = false) }
         timerJob = viewModelScope.launch {
             while (_uiState.value.timerSeconds > 0) {
-                delay(1000)
-                _uiState.update { it.copy(timerSeconds = it.timerSeconds - 1) }
+                delay(1000L)
+                _uiState.update {
+                    it.copy(timerSeconds = (it.timerSeconds - 1).coerceAtLeast(0))
+                }
             }
             _uiState.update { it.copy(canResend = true) }
         }
@@ -68,20 +74,46 @@ class OtpVerificationViewModel(
             if (index !in current.otpValues.indices) return@update current
             val updated = current.otpValues.toMutableList()
             updated[index] = digit
-            current.copy(otpValues = updated, errorMessage = null)
+            current.copy(otpValues = updated, errorMessage = null, infoMessage = null)
         }
     }
 
     fun resendCode() {
-        if (!_uiState.value.canResend) return
-        startTimer()
+        val state = _uiState.value
+        if (!state.canResend || state.isResending || state.isLoading) return
         viewModelScope.launch {
-            authRepository.sendPasswordResetEmail(_uiState.value.email)
+            _uiState.update {
+                it.copy(isResending = true, errorMessage = null, infoMessage = null)
+            }
+            val result = authRepository.sendPasswordResetEmail(state.email)
+            result.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isResending = false,
+                            infoMessage = "Kode OTP baru telah dikirim ke ${state.email}."
+                        )
+                    }
+                    startTimer()
+                },
+                onFailure = { error ->
+                    // Keep canResend = true so the user can retry immediately after transient failures.
+                    _uiState.update {
+                        it.copy(
+                            isResending = false,
+                            canResend = true,
+                            errorMessage = error.message ?: "Gagal mengirim ulang kode OTP."
+                        )
+                    }
+                }
+            )
         }
     }
 
     fun verifyCode() {
-        val fullCode = _uiState.value.otpValues.joinToString("")
+        val state = _uiState.value
+        if (state.isLoading) return
+        val fullCode = state.otpValues.joinToString("")
         if (fullCode.length < OtpVerificationUiState.OTP_LENGTH) {
             _uiState.update {
                 it.copy(errorMessage = "Silakan masukkan ${OtpVerificationUiState.OTP_LENGTH} digit kode OTP.")
@@ -90,8 +122,8 @@ class OtpVerificationViewModel(
         }
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val result = authRepository.verifyOtp(_uiState.value.email, fullCode)
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
+            val result = authRepository.verifyOtp(state.email, fullCode)
             result.fold(
                 onSuccess = {
                     _uiState.update { it.copy(isLoading = false, isVerified = true) }
