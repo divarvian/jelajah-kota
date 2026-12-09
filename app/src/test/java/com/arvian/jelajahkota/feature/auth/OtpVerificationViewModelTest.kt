@@ -22,12 +22,14 @@ import org.junit.Test
 class OtpVerificationViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
+    private lateinit var fakeAuthRepository: FakeAuthRepository
     private lateinit var viewModel: OtpVerificationViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        viewModel = OtpVerificationViewModel(FakeAuthRepository(), "penjelajah@jelajahkota.id")
+        fakeAuthRepository = FakeAuthRepository()
+        viewModel = OtpVerificationViewModel(fakeAuthRepository, "penjelajah@jelajahkota.id")
     }
 
     @After
@@ -68,7 +70,30 @@ class OtpVerificationViewModelTest {
         assertTrue(viewModel.uiState.value.isVerified)
     }
 
+    @Test
+    fun `resendCode preserves retryability on failure and restarts timer on success`() = runTest {
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.canResend)
+
+        fakeAuthRepository.failResend = true
+        viewModel.resendCode()
+        testDispatcher.scheduler.runCurrent()
+
+        assertTrue(viewModel.uiState.value.canResend)
+        assertEquals("Gagal kirim ulang", viewModel.uiState.value.errorMessage)
+
+        fakeAuthRepository.failResend = false
+        viewModel.resendCode()
+        testDispatcher.scheduler.runCurrent()
+
+        assertFalse(viewModel.uiState.value.canResend)
+        assertTrue(viewModel.uiState.value.infoMessage?.contains("penjelajah@jelajahkota.id") == true)
+        assertEquals(120, viewModel.uiState.value.timerSeconds)
+    }
+
     private class FakeAuthRepository : AuthRepository {
+        var failResend = false
+
         override suspend fun signIn(email: String, password: String): Result<User> =
             Result.success(User(id = "1", fullName = "User", email = email))
 
@@ -76,7 +101,9 @@ class OtpVerificationViewModelTest {
             Result.success(SignUpOutcome.SignedIn(User(id = "1", fullName = fullName, email = email)))
 
         override suspend fun resendVerificationEmail(email: String): Result<Unit> = Result.success(Unit)
-        override suspend fun sendPasswordResetEmail(email: String): Result<Unit> = Result.success(Unit)
+        override suspend fun sendPasswordResetEmail(email: String): Result<Unit> =
+            if (failResend) Result.failure(IllegalStateException("Gagal kirim ulang"))
+            else Result.success(Unit)
         override suspend fun verifyOtp(email: String, otp: String): Result<Unit> = Result.success(Unit)
         override suspend fun resetPassword(email: String, newPassword: String): Result<Unit> = Result.success(Unit)
         override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> = Result.success(Unit)

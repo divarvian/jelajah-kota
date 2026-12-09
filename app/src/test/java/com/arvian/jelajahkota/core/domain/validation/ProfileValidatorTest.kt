@@ -81,4 +81,31 @@ class ProfileValidatorTest {
         assertEquals("B", ProfileValidator.initialsForName("Budi"))
         assertEquals("", ProfileValidator.initialsForName("   "))
     }
+
+    @Test
+    fun indonesianLocalPhone14Digits_normalizesTo15DigitE164AndRejects16Digits() {
+        val (validPayload, validErrors) = ProfileValidator.validate(
+            fullName = "Arvian Diva",
+            phone = "08123456789012",
+            city = "Kota Malang",
+            bio = "",
+            birthDate = "",
+            gender = "",
+            today = fixedToday
+        )
+        assertFalse(validErrors.hasErrors)
+        assertEquals("+628123456789012", validPayload?.phone)
+
+        val (tooLongPayload, tooLongErrors) = ProfileValidator.validate(
+            fullName = "Arvian Diva",
+            phone = "081234567890123",
+            city = "Kota Malang",
+            bio = "",
+            birthDate = "",
+            gender = "",
+            today = fixedToday
+        )
+        assertNull(tooLongPayload)
+        assertNotNull(tooLongErrors.phoneError)
+    }
 }

@@ -3,6 +3,7 @@ package com.arvian.jelajahkota.core.data.repository
 import com.arvian.jelajahkota.core.domain.model.Review
 import com.arvian.jelajahkota.core.domain.model.ReviewReportReason
 import com.arvian.jelajahkota.core.domain.model.SignUpOutcome
+import com.arvian.jelajahkota.core.domain.model.User
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -59,7 +60,15 @@ class RepositoriesIntegrationTest {
 
     @Test
     fun `reviewsRepository enforces 1 user per place min length live author sync helpful and report`() = runTest {
-        val session = UserSessionStore()
+        val guestSession = UserSessionStore()
+        val guestRepo = ReviewsRepositoryImpl(guestSession)
+        val bromoSeed = guestRepo.getReviewsForPlace("place_bromo").first().first()
+        assertTrue(guestRepo.toggleHelpful(bromoSeed.id).isFailure)
+        assertTrue(guestRepo.reportReview(bromoSeed.id, ReviewReportReason.SPAM, "Iklan").isFailure)
+
+        val session = UserSessionStore(
+            initialUser = User(id = "user_tester", fullName = "Tester", email = "tester@jelajahkota.id")
+        )
         val repo = ReviewsRepositoryImpl(session)
 
         // Rejects too-short review (< 5 chars)

@@ -61,14 +61,36 @@ class SignInViewModelTest {
     }
 
     @Test
-    fun `signIn with blank or invalid email sets errorMessage`() {
+    fun `signIn with blank or invalid email sets field level errors`() {
         viewModel.signIn()
-        assertNotNull(viewModel.uiState.value.errorMessage)
+        assertEquals("Email tidak boleh kosong.", viewModel.uiState.value.emailError)
 
         viewModel.onEmailChange("bukan-email")
         viewModel.onPasswordChange("password123")
         viewModel.signIn()
-        assertEquals("Masukkan alamat email yang valid.", viewModel.uiState.value.errorMessage)
+        assertEquals("Masukkan alamat email yang valid.", viewModel.uiState.value.emailError)
+
+        viewModel.onEmailChange("arvian@jelajahkota.id")
+        viewModel.onPasswordChange("")
+        viewModel.signIn()
+        assertEquals("Kata sandi tidak boleh kosong.", viewModel.uiState.value.passwordError)
+    }
+
+    @Test
+    fun `initialEmail prefills email and unconfirmed error enables resend verification`() = runTest {
+        val prefilledVm = SignInViewModel(fakeAuthRepository, initialEmail = "  baru@jelajahkota.id  ")
+        assertEquals("baru@jelajahkota.id", prefilledVm.uiState.value.email)
+
+        fakeAuthRepository.failureMessage = "Email Anda belum terverifikasi. Silakan periksa kotak masuk."
+        prefilledVm.onPasswordChange("Password123!")
+        prefilledVm.signIn()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(prefilledVm.uiState.value.canResendVerification)
+        prefilledVm.resendVerificationEmail()
+        testDispatcher.scheduler.runCurrent()
+        assertNotNull(prefilledVm.uiState.value.resendStatusMessage)
+        assertTrue(prefilledVm.uiState.value.resendCooldownSeconds > 0)
     }
 
     @Test
@@ -97,9 +119,13 @@ class SignInViewModelTest {
 
     private class FakeAuthRepository : AuthRepository {
         var shouldFail = false
+        var failureMessage: String? = null
         override suspend fun signIn(email: String, password: String): Result<User> =
-            if (shouldFail) Result.failure(IllegalStateException("Kredensial salah"))
-            else Result.success(User(id = "1", fullName = "Arvian", email = email))
+            when {
+                failureMessage != null -> Result.failure(IllegalStateException(failureMessage))
+                shouldFail -> Result.failure(IllegalStateException("Kredensial salah"))
+                else -> Result.success(User(id = "1", fullName = "Arvian", email = email))
+            }
 
         override suspend fun signUp(fullName: String, email: String, password: String): Result<SignUpOutcome> =
             Result.success(SignUpOutcome.SignedIn(User(id = "1", fullName = fullName, email = email)))

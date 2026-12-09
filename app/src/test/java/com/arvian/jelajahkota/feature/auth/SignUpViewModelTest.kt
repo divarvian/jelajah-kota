@@ -40,7 +40,7 @@ class SignUpViewModelTest {
     }
 
     @Test
-    fun `signUp with invalid email sets errorMessage`() {
+    fun `signUp with invalid email sets emailError`() {
         viewModel.onFullNameChange("Habib Ahmad")
         viewModel.onEmailChange("invalid-email")
         viewModel.onPasswordChange("Secret123!")
@@ -49,11 +49,27 @@ class SignUpViewModelTest {
 
         viewModel.signUp()
 
-        assertEquals("Masukkan alamat email yang valid.", viewModel.uiState.value.errorMessage)
+        assertEquals("Masukkan alamat email yang valid.", viewModel.uiState.value.emailError)
     }
 
     @Test
-    fun `signUp with mismatched passwords sets errorMessage`() {
+    fun `signUp with weak password sets passwordError and updates live checklist`() {
+        viewModel.onFullNameChange("Habib Ahmad")
+        viewModel.onEmailChange("habib@jelajahkota.id")
+        viewModel.onPasswordChange("abcdefgh")
+        viewModel.onConfirmPasswordChange("abcdefgh")
+        viewModel.onAgreeToTermsChange(true)
+
+        assertTrue(viewModel.uiState.value.passwordValidation.hasMinLength)
+        assertFalse(viewModel.uiState.value.passwordValidation.hasUpperAndLowerCase)
+        assertFalse(viewModel.uiState.value.passwordValidation.hasNumberOrSymbol)
+
+        viewModel.signUp()
+        assertNotNull(viewModel.uiState.value.passwordError)
+    }
+
+    @Test
+    fun `signUp with mismatched passwords sets confirmPasswordError`() {
         viewModel.onFullNameChange("Habib Ahmad")
         viewModel.onEmailChange("habib@jelajahkota.id")
         viewModel.onPasswordChange("Secret123!")
@@ -62,7 +78,7 @@ class SignUpViewModelTest {
 
         viewModel.signUp()
 
-        assertEquals("Konfirmasi kata sandi tidak cocok.", viewModel.uiState.value.errorMessage)
+        assertEquals("Konfirmasi kata sandi tidak cocok.", viewModel.uiState.value.confirmPasswordError)
     }
 
     @Test
@@ -110,13 +126,26 @@ class SignUpViewModelTest {
         assertEquals("habib@jelajahkota.id", viewModel.uiState.value.pendingVerificationEmail)
 
         viewModel.resendVerificationEmail()
-        testDispatcher.scheduler.advanceUntilIdle()
+        testDispatcher.scheduler.runCurrent()
         assertNotNull(viewModel.uiState.value.verificationResentMessage)
+        assertNull(viewModel.uiState.value.verificationResentError)
         assertEquals("habib@jelajahkota.id", fakeAuthRepository.lastResentEmail)
+        assertTrue(viewModel.uiState.value.resendCooldownSeconds > 0)
+
+        // Advance past cooldown and verify failure uses verificationResentError without starting cooldown
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(0, viewModel.uiState.value.resendCooldownSeconds)
+        fakeAuthRepository.failResend = true
+        viewModel.resendVerificationEmail()
+        testDispatcher.scheduler.runCurrent()
+        assertNotNull(viewModel.uiState.value.verificationResentError)
+        assertNull(viewModel.uiState.value.verificationResentMessage)
+        assertEquals(0, viewModel.uiState.value.resendCooldownSeconds)
     }
 
     private class FakeAuthRepository : AuthRepository {
         var requireEmailConfirmation = false
+        var failResend = false
         var lastResentEmail: String? = null
 
         override suspend fun signIn(email: String, password: String): Result<User> =
@@ -134,7 +163,8 @@ class SignUpViewModelTest {
 
         override suspend fun resendVerificationEmail(email: String): Result<Unit> {
             lastResentEmail = email
-            return Result.success(Unit)
+            return if (failResend) Result.failure(IllegalStateException("Rate limit email tercapai."))
+            else Result.success(Unit)
         }
         override suspend fun sendPasswordResetEmail(email: String): Result<Unit> = Result.success(Unit)
         override suspend fun verifyOtp(email: String, otp: String): Result<Unit> = Result.success(Unit)

@@ -107,13 +107,14 @@ class ProfileViewModelTest {
 
     @Test
     fun `toggles persist preferences to UserPreferencesRepository`() = runTest {
-        viewModel.toggleLocation(false)
+        assertFalse(AppSettings().locationEnabled)
+        viewModel.toggleLocation(true)
         viewModel.toggleDarkMode(true)
         viewModel.togglePlanReminders(true)
         testDispatcher.scheduler.advanceUntilIdle()
 
         val savedSettings = fakePreferencesRepository.observeAppSettings().first()
-        assertFalse(savedSettings.locationEnabled)
+        assertTrue(savedSettings.locationEnabled)
         assertTrue(savedSettings.darkModeEnabled)
         assertTrue(savedSettings.planRemindersEnabled)
     }
@@ -144,8 +145,13 @@ class ProfileViewModelTest {
     }
 
     @Test
-    fun `changePassword validates input and succeeds on valid credentials`() = runTest {
+    fun `changePassword enforces uniform password strength and succeeds on valid credentials`() = runTest {
         viewModel.changePassword("oldPass123", "short", "short")
+        assertNotNull(viewModel.uiState.value.dialogErrorMessage)
+        assertFalse(viewModel.uiState.value.passwordChanged)
+
+        // Missing uppercase letter should be rejected by unified AuthValidator policy
+        viewModel.changePassword("oldPass123", "alllowercase1", "alllowercase1")
         assertNotNull(viewModel.uiState.value.dialogErrorMessage)
         assertFalse(viewModel.uiState.value.passwordChanged)
 
@@ -156,6 +162,15 @@ class ProfileViewModelTest {
         testDispatcher.scheduler.advanceUntilIdle()
         assertTrue(viewModel.uiState.value.passwordChanged)
         assertNull(viewModel.uiState.value.dialogErrorMessage)
+    }
+
+    @Test
+    fun `hasUnsavedProfileChanges tracks dirty draft edits accurately`() {
+        assertFalse(viewModel.uiState.value.hasUnsavedProfileChanges)
+        viewModel.onBioChange("Suka keliling Kota Malang")
+        assertTrue(viewModel.uiState.value.hasUnsavedProfileChanges)
+        viewModel.onBioChange("")
+        assertFalse(viewModel.uiState.value.hasUnsavedProfileChanges)
     }
 
     @Test

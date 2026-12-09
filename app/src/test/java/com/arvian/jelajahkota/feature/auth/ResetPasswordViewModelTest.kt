@@ -44,12 +44,13 @@ class ResetPasswordViewModelTest {
     }
 
     @Test
-    fun `password without number or symbol fails number validation`() {
+    fun `password without number or symbol fails numberOrSymbol validation`() {
         viewModel.onNewPasswordChange("Abcdefgh")
         assertTrue(viewModel.uiState.value.validation.hasMinLength)
-        assertTrue(viewModel.uiState.value.validation.hasUpperAndLower)
-        assertFalse(viewModel.uiState.value.validation.hasNumber)
+        assertTrue(viewModel.uiState.value.validation.hasUpperAndLowerCase)
+        assertFalse(viewModel.uiState.value.validation.hasNumberOrSymbol)
         assertFalse(viewModel.uiState.value.validation.isValid)
+        assertFalse(viewModel.uiState.value.canSubmit)
     }
 
     @Test
@@ -57,12 +58,13 @@ class ResetPasswordViewModelTest {
         viewModel.onNewPasswordChange("Password123!")
         viewModel.onConfirmPasswordChange("Password123!")
 
-        val validation = viewModel.uiState.value.validation
-        assertTrue(validation.hasMinLength)
-        assertTrue(validation.hasUpperAndLower)
-        assertTrue(validation.hasNumber)
-        assertTrue(validation.isMatching)
-        assertTrue(validation.isValid)
+        val state = viewModel.uiState.value
+        assertTrue(state.validation.hasMinLength)
+        assertTrue(state.validation.hasUpperAndLowerCase)
+        assertTrue(state.validation.hasNumberOrSymbol)
+        assertTrue(state.isMatching)
+        assertTrue(state.validation.isValid)
+        assertTrue(state.canSubmit)
 
         viewModel.submitReset()
         testDispatcher.scheduler.advanceUntilIdle()
@@ -70,7 +72,19 @@ class ResetPasswordViewModelTest {
         assertTrue(viewModel.uiState.value.isSuccess)
     }
 
+    @Test
+    fun `cancelAndSignOut ends temporary recovery session before invoking callback`() = runTest {
+        var cancelledCalled = false
+        viewModel.cancelAndSignOut { cancelledCalled = true }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(fakeAuthRepository.signOutCalled)
+        assertTrue(cancelledCalled)
+    }
+
     private class FakeAuthRepository : AuthRepository {
+        var signOutCalled = false
+
         override suspend fun signIn(email: String, password: String): Result<User> =
             Result.success(User(id = "1", fullName = "Arvian", email = email))
 
@@ -84,6 +98,9 @@ class ResetPasswordViewModelTest {
         override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> = Result.success(Unit)
         override suspend fun deleteAccount(): Result<Unit> = Result.success(Unit)
         override fun getCurrentUser(): Flow<User?> = flowOf(null)
-        override suspend fun signOut(): Result<Unit> = Result.success(Unit)
+        override suspend fun signOut(): Result<Unit> {
+            signOutCalled = true
+            return Result.success(Unit)
+        }
     }
 }

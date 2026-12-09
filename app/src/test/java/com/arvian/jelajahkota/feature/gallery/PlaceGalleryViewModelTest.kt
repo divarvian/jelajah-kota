@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -50,10 +51,11 @@ class PlaceGalleryViewModelTest {
         val initialCount = viewModel.uiState.value.photos.size
         assertTrue(initialCount >= 1)
 
-        // Reject invalid fake image
+        // Reject invalid fake image (surfaces inside upload dialog via uploadErrorMessage)
         viewModel.uploadPhoto("not-an-image".toByteArray(), "image/jpeg", "Fake")
         advanceUntilIdle()
-        assertNotNull(viewModel.uiState.value.errorMessage)
+        assertNotNull(viewModel.uiState.value.uploadErrorMessage)
+        assertFalse(viewModel.uiState.value.uploadSuccess)
         assertEquals(initialCount, viewModel.uiState.value.photos.size)
 
         // Accept real JPEG magic header

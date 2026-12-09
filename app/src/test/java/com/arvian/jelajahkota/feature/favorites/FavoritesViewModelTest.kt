@@ -61,12 +61,22 @@ class FavoritesViewModelTest {
 
         assertEquals(1, viewModel.uiState.value.favoritePlaces.size)
         assertEquals("2", viewModel.uiState.value.favoritePlaces.first().id)
+        assertEquals("1", viewModel.uiState.value.recentlyRemovedPlace?.id)
+
+        // Undo restores removed favorite and stays idempotent on duplicate taps
+        viewModel.restoreFavorite("1")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(2, viewModel.uiState.value.favoritePlaces.size)
+
+        viewModel.restoreFavorite("1")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(2, viewModel.uiState.value.favoritePlaces.size)
 
         fakeFavoritesRepository.shouldFail = true
         viewModel.toggleFavorite("2")
         testDispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals(1, viewModel.uiState.value.favoritePlaces.size)
+        assertEquals(2, viewModel.uiState.value.favoritePlaces.size)
         assertEquals("Koneksi internet terputus.", viewModel.uiState.value.errorMessage)
     }
 

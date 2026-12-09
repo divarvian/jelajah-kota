@@ -56,12 +56,12 @@ class PlansViewModelTest {
     }
 
     @Test
-    fun `initial state uses real LocalDate and inclusive duration`() {
+    fun `initial state uses real LocalDate with 1-day visit and 1 visitor defaults`() {
         val state = viewModel.uiState.value
-        assertEquals(2, state.visitorCount)
+        assertEquals(1, state.visitorCount)
         assertEquals(fixedToday, state.startDate)
-        assertEquals(fixedToday.plusDays(2), state.endDate)
-        assertEquals(3, state.durationDays)
+        assertEquals(fixedToday, state.endDate)
+        assertEquals(1, state.durationDays)
         assertEquals("November 2026", state.displayedMonthTitle)
     }
 
@@ -127,7 +127,7 @@ class PlansViewModelTest {
         assertTrue(confirmVm.uiState.value.saveSuccess)
         val saved = fakePlansRepository.plansFlow.value.first()
         assertEquals("Bawa kamera dan payung", saved.notes)
-        assertEquals(3, saved.visitorCount)
+        assertEquals(2, saved.visitorCount)
         assertEquals(5, saved.durationDays)
         assertEquals(start.toEpochDay(), saved.startEpochDay)
         assertEquals(end.toEpochDay(), saved.endEpochDay)
@@ -179,6 +179,29 @@ class PlansViewModelTest {
         )
         assertNotNull(viewModel.uiState.value.dialogErrorMessage)
         assertFalse(viewModel.uiState.value.editSuccess)
+
+        // Reject moving start date into the past on update
+        viewModel.updatePlan(
+            planId = "plan_upcoming",
+            startEpochDay = fixedToday.minusDays(2).toEpochDay(),
+            endEpochDay = fixedToday.plusDays(1).toEpochDay(),
+            visitorCount = 2,
+            notes = "Past date"
+        )
+        assertNotNull(viewModel.uiState.value.dialogErrorMessage)
+        assertFalse(viewModel.uiState.value.editSuccess)
+
+        // Allow updating notes/visitors on existing past plan when its original dates are unchanged
+        viewModel.updatePlan(
+            planId = "plan_past",
+            startEpochDay = pastPlan.startEpochDay,
+            endEpochDay = pastPlan.endEpochDay,
+            visitorCount = 3,
+            notes = "Catatan kenangan"
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.editSuccess)
+        viewModel.consumeEditSuccess()
 
         // Valid update succeeds
         viewModel.updatePlan(

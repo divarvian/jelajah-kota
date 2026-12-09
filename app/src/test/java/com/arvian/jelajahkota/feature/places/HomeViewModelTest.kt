@@ -1,15 +1,21 @@
 package com.arvian.jelajahkota.feature.places
 
+import com.arvian.jelajahkota.core.common.location.LocationProvider
+import com.arvian.jelajahkota.core.common.location.UserCoordinates
+import com.arvian.jelajahkota.core.domain.model.AppSettings
 import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.repository.ProfileRepository
+import com.arvian.jelajahkota.core.domain.repository.UserPreferencesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -19,6 +25,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -85,6 +92,66 @@ class HomeViewModelTest {
 
         viewModel.onClearFilters()
         assertEquals(2, viewModel.uiState.value.filteredPlaces.size)
+    }
+
+    @Test
+    fun locationPrivacyGate_doesNotExposeOrRefreshLocationWhenPreferenceIsDisabled() = runTest {
+        val trackingLocation = TrackingLocationProvider(UserCoordinates(-7.98, 112.63))
+        val prefs = FakeHomePreferencesRepository(initialSettings = AppSettings(locationEnabled = false))
+        val vm = HomeViewModel(
+            placesRepository = fakePlacesRepository,
+            profileRepository = fakeProfileRepository,
+            locationProvider = trackingLocation,
+            preferencesRepository = prefs
+        )
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.userLocation)
+        assertEquals(0, trackingLocation.refreshCalls)
+
+        vm.onRefresh()
+        advanceUntilIdle()
+        assertEquals(0, trackingLocation.refreshCalls)
+        assertNull(vm.uiState.value.userLocation)
+
+        // Enabling preference triggers refresh and exposes coordinates
+        prefs.setLocationEnabled(true)
+        advanceUntilIdle()
+        assertEquals(1, trackingLocation.refreshCalls)
+        assertNotNull(vm.uiState.value.userLocation)
+    }
+
+    private class TrackingLocationProvider(
+        private val sample: UserCoordinates
+    ) : LocationProvider {
+        var refreshCalls = 0
+        private val _userLocation = MutableStateFlow<UserCoordinates?>(sample)
+        override val userLocation: StateFlow<UserCoordinates?> = _userLocation.asStateFlow()
+        override fun hasLocationPermission(): Boolean = true
+        override fun refreshLocation() {
+            refreshCalls++
+            _userLocation.value = sample
+        }
+        override fun clearLocation() {
+            _userLocation.value = null
+        }
+    }
+
+    private class FakeHomePreferencesRepository(
+        initialSettings: AppSettings = AppSettings()
+    ) : UserPreferencesRepository {
+        private val settings = MutableStateFlow(initialSettings)
+        override fun isOnboardingCompleted(): Flow<Boolean> = flowOf(true)
+        override suspend fun setOnboardingCompleted(completed: Boolean) {}
+        override fun observeAppSettings(): Flow<AppSettings> = settings
+        override fun cachedAppSettings(): AppSettings = settings.value
+        override suspend fun setLocationEnabled(enabled: Boolean) {
+            settings.value = settings.value.copy(locationEnabled = enabled)
+        }
+        override suspend fun setDarkModeEnabled(enabled: Boolean) {}
+        override suspend fun setPlanRemindersEnabled(enabled: Boolean) {}
+        override fun getRememberedEmail(): Flow<String?> = flowOf(null)
+        override suspend fun setRememberedEmail(email: String?) {}
     }
 
     private class FakeHomePlacesRepository : PlacesRepository {

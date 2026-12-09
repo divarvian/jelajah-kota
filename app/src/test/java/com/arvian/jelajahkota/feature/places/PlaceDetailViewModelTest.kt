@@ -1,5 +1,8 @@
 package com.arvian.jelajahkota.feature.places
 
+import com.arvian.jelajahkota.core.common.location.NoOpLocationProvider
+import com.arvian.jelajahkota.core.common.location.UserCoordinates
+import com.arvian.jelajahkota.core.domain.model.AppSettings
 import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
 import com.arvian.jelajahkota.core.domain.model.Place
@@ -9,6 +12,7 @@ import com.arvian.jelajahkota.core.domain.model.ReviewReportReason
 import com.arvian.jelajahkota.core.domain.repository.FavoritesRepository
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.repository.ReviewsRepository
+import com.arvian.jelajahkota.core.domain.repository.UserPreferencesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +27,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -74,6 +79,34 @@ class PlaceDetailViewModelTest {
         viewModel.toggleFavorite()
         advanceUntilIdle()
         assertFalse(viewModel.uiState.value.isFavorite)
+    }
+
+    @Test
+    fun locationPrivacyGate_hidesUserLocationWhenPreferenceDisabled() = runTest {
+        val prefs = object : UserPreferencesRepository {
+            private val state = MutableStateFlow(AppSettings(locationEnabled = false))
+            override fun isOnboardingCompleted(): Flow<Boolean> = flowOf(true)
+            override suspend fun setOnboardingCompleted(completed: Boolean) {}
+            override fun observeAppSettings(): Flow<AppSettings> = state
+            override fun cachedAppSettings(): AppSettings = state.value
+            override suspend fun setLocationEnabled(enabled: Boolean) {
+                state.value = state.value.copy(locationEnabled = enabled)
+            }
+            override suspend fun setDarkModeEnabled(enabled: Boolean) {}
+            override suspend fun setPlanRemindersEnabled(enabled: Boolean) {}
+            override fun getRememberedEmail(): Flow<String?> = flowOf(null)
+            override suspend fun setRememberedEmail(email: String?) {}
+        }
+        val vm = PlaceDetailViewModel(
+            placesRepository = FakePlacesRepo(),
+            favoritesRepository = favoritesRepo,
+            reviewsRepository = FakeReviewsRepo(),
+            placeId = "place_jodipan",
+            locationProvider = NoOpLocationProvider(UserCoordinates(-7.98, 112.63)),
+            preferencesRepository = prefs
+        )
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.userLocation)
     }
 
     private class FakePlacesRepo : PlacesRepository {

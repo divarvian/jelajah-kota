@@ -74,6 +74,11 @@ class ReviewsViewModelTest {
     fun `submitReview enforces min length 1-review-per-place pins own review and supports edit delete`() = runTest {
         testDispatcher.scheduler.advanceUntilIdle()
 
+        // 0-star rating rejected (default unset rating requires user selection)
+        viewModel.submitReview(0, "Tempatnya sangat nyaman dan asri!")
+        assertNotNull(viewModel.uiState.value.dialogErrorMessage)
+        assertFalse(viewModel.uiState.value.submitSuccess)
+
         // Blank & < 5 chars rejected while keeping dialog open (submitSuccess = false)
         viewModel.submitReview(5, "   ")
         assertNotNull(viewModel.uiState.value.dialogErrorMessage)
@@ -125,13 +130,41 @@ class ReviewsViewModelTest {
         assertTrue(voted.isHelpfulByMe)
         assertEquals(3, voted.helpfulCount)
 
+        // OTHER report reason requires >= 5 chars details
+        viewModel.reportReview("1", ReviewReportReason.OTHER, "hi")
+        assertNotNull(viewModel.uiState.value.dialogErrorMessage)
+        assertFalse(viewModel.uiState.value.reportSuccess)
+
         viewModel.reportReview("1", ReviewReportReason.SPAM, "Promosi berulang")
         testDispatcher.scheduler.advanceUntilIdle()
         assertTrue(viewModel.uiState.value.reportSuccess)
         assertTrue(viewModel.uiState.value.reviews.first { it.id == "1" }.isReportedByMe)
     }
 
+    @Test
+    fun `userOwnReview is still detected and pinned when missing from first place page`() = runTest {
+        fakeReviewsRepository.placePageExcludesUserOwn = true
+        fakeReviewsRepository.submitReview(
+            Review(
+                id = "own_on_page2",
+                placeId = "place_jodipan",
+                userId = "u1",
+                authorName = "Arvian Diva",
+                rating = 5.0,
+                date = "10 hari lalu",
+                content = "Ulasan lama di halaman kedua."
+            )
+        )
+        val vm = ReviewsViewModel(fakeReviewsRepository, FakeProfileRepository(), "place_jodipan")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.hasUserReviewed)
+        assertEquals("own_on_page2", vm.uiState.value.userOwnReview?.id)
+        assertEquals("own_on_page2", vm.uiState.value.filteredReviews.first().id)
+    }
+
     private class FakeReviewsRepository : ReviewsRepository {
+        var placePageExcludesUserOwn = false
         private val flow = MutableStateFlow(
             listOf(
                 Review(
@@ -160,7 +193,11 @@ class ReviewsViewModelTest {
         )
 
         override fun getReviewsForPlace(placeId: String): Flow<List<Review>> =
-            flow.map { list -> list.filter { it.placeId == placeId } }
+            flow.map { list ->
+                list.filter {
+                    it.placeId == placeId && (!placePageExcludesUserOwn || it.userId != "u1")
+                }
+            }
 
         override fun getAllReviews(): Flow<List<Review>> = flow
 

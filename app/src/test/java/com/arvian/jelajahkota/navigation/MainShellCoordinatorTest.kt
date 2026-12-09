@@ -1,9 +1,15 @@
 package com.arvian.jelajahkota.navigation
 
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTab
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MainShellCoordinatorTest {
@@ -76,5 +82,26 @@ class MainShellCoordinatorTest {
         coordinator.resetToHome()
         assertEquals(JelajahKotaTab.BERANDA, coordinator.selectedTab.value)
         assertNull(coordinator.pendingExploreFilter.value)
+        assertNull(coordinator.pendingPostAuthAction.value)
+    }
+
+    @Test
+    fun pendingPostAuthAction_consumesExactMatchOnceAndReselectEmitsEvent() = runTest {
+        val coordinator = MainShellCoordinator()
+        val action = PendingPostAuthAction.ToggleFavorite("place_jodipan")
+        val wrongAction = PendingPostAuthAction.OpenSchedule("place_jodipan")
+
+        coordinator.setPendingPostAuthAction(action)
+        assertEquals(action, coordinator.pendingPostAuthAction.value)
+        assertFalse(coordinator.consumePendingPostAuthAction(wrongAction))
+        assertEquals(action, coordinator.pendingPostAuthAction.value)
+
+        assertTrue(coordinator.consumePendingPostAuthAction(action))
+        assertNull(coordinator.pendingPostAuthAction.value)
+        assertFalse(coordinator.consumePendingPostAuthAction(action))
+
+        val reselected = async(start = CoroutineStart.UNDISPATCHED) { coordinator.reselectEvents.first() }
+        coordinator.selectTab(JelajahKotaTab.BERANDA)
+        assertEquals(JelajahKotaTab.BERANDA, reselected.await())
     }
 }

@@ -56,7 +56,7 @@ class ExploreAndDetailScreenTest {
         }
 
         composeTestRule.onNodeWithText("Eksplorasi Destinasi").assertIsDisplayed()
-        composeTestRule.onNodeWithText("1 Destinasi Ditemukan").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1 Destinasi").assertIsDisplayed()
         composeTestRule.onNodeWithText("Kampung Warna-Warni Jodipan").assertIsDisplayed().performClick()
         assertTrue(clickedPlaceId == "place_jodipan")
     }
@@ -95,7 +95,7 @@ class ExploreAndDetailScreenTest {
         composeTestRule.onNodeWithText("Rencanakan").assertIsDisplayed().performClick()
         assertTrue(planClicked)
 
-        composeTestRule.onNodeWithText("Galeri Pengunjung >").performClick()
+        composeTestRule.onNodeWithText("Galeri Pengunjung").performClick()
         assertTrue(galleryOpened)
     }
 }
