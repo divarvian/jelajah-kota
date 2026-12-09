@@ -60,7 +60,8 @@ internal fun MainShellScreen(
             placesRepository = container.placesRepository,
             profileRepository = container.profileRepository,
             locationProvider = container.locationProvider,
-            preferencesRepository = container.preferencesRepository
+            preferencesRepository = container.preferencesRepository,
+            plansRepository = container.plansRepository
         )
     }
     val exploreFactory = remember(container) {
@@ -91,7 +92,8 @@ internal fun MainShellScreen(
             favoritesRepository = container.favoritesRepository,
             plansRepository = container.plansRepository,
             reviewsRepository = container.reviewsRepository,
-            locationProvider = container.locationProvider
+            locationProvider = container.locationProvider,
+            planReminderScheduler = container.planReminderScheduler
         )
     }
 
@@ -153,8 +155,14 @@ internal fun MainShellScreen(
                         onNavigateToPlaceDetail = { placeId ->
                             navController.navigate(PlaceDetailDestination(placeId = placeId))
                         },
-                        onNavigateToNotifications = {
-                            showMessage("Belum ada notifikasi baru saat ini.")
+                        onNavigateToPlans = {
+                            coordinator.selectTab(JelajahKotaTab.JADWALKAN)
+                        },
+                        onNavigateToSettings = {
+                            navController.navigate(SettingsDestination)
+                        },
+                        onNavigateToSignIn = {
+                            navController.navigate(SignInDestination)
                         },
                         onNavigateToProfile = {
                             coordinator.selectTab(JelajahKotaTab.PROFILE)
@@ -190,7 +198,8 @@ internal fun MainShellScreen(
                         },
                         onNavigateToSignIn = {
                             navController.navigate(SignInDestination)
-                        }
+                        },
+                        onShowMessage = showMessage
                     )
 
                     JelajahKotaTab.FAVORIT -> FavoritesRoute(
@@ -205,7 +214,8 @@ internal fun MainShellScreen(
                         },
                         onNavigateToSignIn = {
                             navController.navigate(SignInDestination)
-                        }
+                        },
+                        onShowMessage = showMessage
                     )
 
                     JelajahKotaTab.PROFILE -> ProfileRoute(

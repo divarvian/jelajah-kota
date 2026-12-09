@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.arvian.jelajahkota.core.common.location.LocationProvider
 import com.arvian.jelajahkota.core.common.location.NoOpLocationProvider
+import com.arvian.jelajahkota.core.common.notification.NoOpPlanReminderScheduler
+import com.arvian.jelajahkota.core.common.notification.PlanReminderScheduler
 import com.arvian.jelajahkota.core.domain.model.AppSettings
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.model.UserGender
@@ -41,14 +43,19 @@ data class ProfileUiState(
     val isSaving: Boolean = false,
     val saveSuccess: Boolean = false,
     val avatarUpdated: Boolean = false,
+    val avatarRemoved: Boolean = false,
+    val passwordChanged: Boolean = false,
+    val accountDeleted: Boolean = false,
     val signedOut: Boolean = false,
+    val dialogErrorMessage: String? = null,
+    val actionMessage: String? = null,
     val errorMessage: String? = null
 ) {
     val isLoggedIn: Boolean get() = user != null
+    val hasCustomAvatar: Boolean get() = !user?.avatarUrl.isNullOrBlank()
     val locationEnabled: Boolean get() = settings.locationEnabled
     val darkModeEnabled: Boolean get() = settings.darkModeEnabled
-    val pushNotificationsEnabled: Boolean get() = settings.pushNotificationsEnabled
-    val emailNotificationsEnabled: Boolean get() = settings.emailNotificationsEnabled
+    val planRemindersEnabled: Boolean get() = settings.planRemindersEnabled
 }
 
 class ProfileViewModel(
@@ -58,7 +65,8 @@ class ProfileViewModel(
     private val favoritesRepository: FavoritesRepository,
     private val plansRepository: PlansRepository,
     private val reviewsRepository: ReviewsRepository,
-    private val locationProvider: LocationProvider = NoOpLocationProvider()
+    private val locationProvider: LocationProvider = NoOpLocationProvider(),
+    private val planReminderScheduler: PlanReminderScheduler = NoOpPlanReminderScheduler()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ProfileUiState())
@@ -190,6 +198,8 @@ class ProfileViewModel(
 
     fun hasLocationPermission(): Boolean = locationProvider.hasLocationPermission()
 
+    fun hasNotificationPermission(): Boolean = planReminderScheduler.hasNotificationPermission()
+
     fun toggleLocation(enabled: Boolean) {
         _uiState.update { it.copy(settings = it.settings.copy(locationEnabled = enabled)) }
         if (enabled && locationProvider.hasLocationPermission()) {
@@ -209,17 +219,13 @@ class ProfileViewModel(
         }
     }
 
-    fun togglePushNotifications(enabled: Boolean) {
-        _uiState.update { it.copy(settings = it.settings.copy(pushNotificationsEnabled = enabled)) }
-        viewModelScope.launch {
-            preferencesRepository.setPushNotificationsEnabled(enabled)
+    fun togglePlanReminders(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(planRemindersEnabled = enabled)) }
+        if (!enabled) {
+            planReminderScheduler.cancelAll()
         }
-    }
-
-    fun toggleEmailNotifications(enabled: Boolean) {
-        _uiState.update { it.copy(settings = it.settings.copy(emailNotificationsEnabled = enabled)) }
         viewModelScope.launch {
-            preferencesRepository.setEmailNotificationsEnabled(enabled)
+            preferencesRepository.setPlanRemindersEnabled(enabled)
         }
     }
 
@@ -322,12 +328,111 @@ class ProfileViewModel(
         }
     }
 
+    fun removeAvatar() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+            val result = profileRepository.removeAvatar()
+            result.fold(
+                onSuccess = { updated ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            user = updated,
+                            avatarRemoved = true,
+                            actionMessage = "Foto profil dihapus. Kembali ke inisial monogram."
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(isSaving = false, errorMessage = error.message ?: "Gagal menghapus foto profil.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun changePassword(currentPassword: String, newPassword: String, confirmPassword: String) {
+        val validationError = when {
+            currentPassword.isBlank() -> "Kata sandi saat ini wajib diisi."
+            newPassword.length < 8 -> "Kata sandi baru minimal 8 karakter."
+            newPassword != confirmPassword -> "Konfirmasi kata sandi baru tidak cocok."
+            currentPassword == newPassword -> "Kata sandi baru harus berbeda dari kata sandi saat ini."
+            else -> null
+        }
+        if (validationError != null) {
+            _uiState.update { it.copy(dialogErrorMessage = validationError) }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, dialogErrorMessage = null) }
+            val result = authRepository.changePassword(currentPassword, newPassword)
+            result.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            passwordChanged = true,
+                            dialogErrorMessage = null,
+                            actionMessage = "Kata sandi berhasil diperbarui."
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            dialogErrorMessage = error.message ?: "Gagal mengubah kata sandi."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun deleteAccount(confirmationText: String) {
+        if (!confirmationText.trim().equals(DELETE_CONFIRM_KEYWORD, ignoreCase = true)) {
+            _uiState.update {
+                it.copy(dialogErrorMessage = "Ketik \"$DELETE_CONFIRM_KEYWORD\" untuk mengonfirmasi penghapusan akun.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, dialogErrorMessage = null) }
+            val result = authRepository.deleteAccount()
+            result.fold(
+                onSuccess = {
+                    planReminderScheduler.cancelAll()
+                    preferencesRepository.setRememberedEmail(null)
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            accountDeleted = true,
+                            dialogErrorMessage = null,
+                            actionMessage = "Akun dan seluruh data Anda telah dihapus secara permanen."
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            dialogErrorMessage = error.message ?: "Gagal menghapus akun."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun reportError(message: String) {
         _uiState.update { it.copy(errorMessage = message) }
     }
 
     fun signOut() {
         viewModelScope.launch {
+            planReminderScheduler.cancelAll()
             authRepository.signOut()
             _uiState.update { it.copy(signedOut = true) }
         }
@@ -341,12 +446,28 @@ class ProfileViewModel(
         _uiState.update { it.copy(avatarUpdated = false) }
     }
 
+    fun consumeAvatarRemoved() {
+        _uiState.update { it.copy(avatarRemoved = false) }
+    }
+
+    fun consumePasswordChanged() {
+        _uiState.update { it.copy(passwordChanged = false) }
+    }
+
+    fun consumeAccountDeleted() {
+        _uiState.update { it.copy(accountDeleted = false) }
+    }
+
+    fun consumeActionMessage() {
+        _uiState.update { it.copy(actionMessage = null) }
+    }
+
     fun consumeSignedOut() {
         _uiState.update { it.copy(signedOut = false) }
     }
 
     fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
+        _uiState.update { it.copy(errorMessage = null, dialogErrorMessage = null) }
     }
 
     private data class ProfileSnapshot(
@@ -357,6 +478,10 @@ class ProfileViewModel(
         val reviewsCount: Int
     )
 
+    companion object {
+        const val DELETE_CONFIRM_KEYWORD = "HAPUS"
+    }
+
     class Factory(
         private val profileRepository: ProfileRepository,
         private val authRepository: AuthRepository,
@@ -364,7 +489,8 @@ class ProfileViewModel(
         private val favoritesRepository: FavoritesRepository,
         private val plansRepository: PlansRepository,
         private val reviewsRepository: ReviewsRepository,
-        private val locationProvider: LocationProvider = NoOpLocationProvider()
+        private val locationProvider: LocationProvider = NoOpLocationProvider(),
+        private val planReminderScheduler: PlanReminderScheduler = NoOpPlanReminderScheduler()
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -375,7 +501,8 @@ class ProfileViewModel(
                 favoritesRepository = favoritesRepository,
                 plansRepository = plansRepository,
                 reviewsRepository = reviewsRepository,
-                locationProvider = locationProvider
+                locationProvider = locationProvider,
+                planReminderScheduler = planReminderScheduler
             ) as T
         }
     }

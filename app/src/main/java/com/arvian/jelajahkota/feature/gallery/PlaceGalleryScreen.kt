@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -29,9 +30,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +43,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,10 +68,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arvian.jelajahkota.R
+import com.arvian.jelajahkota.core.common.media.ImageCompressor
 import com.arvian.jelajahkota.core.designsystem.component.AuthRequiredDialog
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaAsyncImage
+import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaOutlinedButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
+import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaUserAvatar
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
 import com.arvian.jelajahkota.core.designsystem.theme.White
@@ -79,7 +86,7 @@ import kotlinx.coroutines.withContext
 private data class PendingUpload(
     val previewUri: Uri,
     val bytes: ByteArray,
-    val mimeType: String?
+    val mimeType: String
 )
 
 @Composable
@@ -107,7 +114,7 @@ fun PlaceGalleryRoute(
 
     LaunchedEffect(uiState.errorMessage) {
         val error = uiState.errorMessage
-        if (error != null) {
+        if (error != null && uiState.dialogErrorMessage == null) {
             viewModel.clearError()
             onShowMessage(error)
         }
@@ -118,17 +125,21 @@ fun PlaceGalleryRoute(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val loaded = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val mime = context.contentResolver.getType(uri)
-                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                            ?: error("Gagal membaca gambar dari perangkat.")
-                        PendingUpload(uri, bytes, mime)
-                    }
+                val prepared = withContext(Dispatchers.IO) {
+                    ImageCompressor.prepareFromUri(
+                        contentResolver = context.contentResolver,
+                        uri = uri,
+                        maxDimensionPx = ImageCompressor.GALLERY_MAX_DIMENSION_PX,
+                        targetMaxBytes = ImageCompressor.GALLERY_MAX_BYTES
+                    )
                 }
-                loaded.fold(
-                    onSuccess = { pendingUpload = it },
-                    onFailure = { viewModel.reportError(it.message ?: "Gagal membuka foto yang dipilih.") }
+                prepared.fold(
+                    onSuccess = { upload ->
+                        pendingUpload = PendingUpload(uri, upload.bytes, upload.mimeType)
+                    },
+                    onFailure = { error ->
+                        viewModel.reportError(error.message ?: "Gagal memproses foto yang dipilih.")
+                    }
                 )
             }
         }
@@ -137,6 +148,8 @@ fun PlaceGalleryRoute(
     PlaceGalleryScreen(
         uiState = uiState,
         onNavigateBack = onNavigateBack,
+        onRefresh = viewModel::refresh,
+        onLoadMore = viewModel::loadMore,
         onUploadClick = {
             if (uiState.isLoggedIn) {
                 photoPickerLauncher.launch(
@@ -146,6 +159,9 @@ fun PlaceGalleryRoute(
                 showAuthPrompt = true
             }
         },
+        onUpdateCaption = viewModel::updateCaption,
+        onConsumeEditCaptionSuccess = viewModel::consumeEditCaptionSuccess,
+        onDismissError = viewModel::clearError,
         onDeletePhoto = viewModel::deletePhoto,
         modifier = modifier
     )
@@ -178,17 +194,35 @@ fun PlaceGalleryRoute(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaceGalleryScreen(
     uiState: PlaceGalleryUiState,
     onNavigateBack: () -> Unit,
     onUploadClick: () -> Unit,
     onDeletePhoto: (VisitorPhoto) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRefresh: () -> Unit = {},
+    onLoadMore: () -> Unit = {},
+    onUpdateCaption: (photoId: String, caption: String) -> Unit = { _, _ -> },
+    onConsumeEditCaptionSuccess: () -> Unit = {},
+    onDismissError: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var selectedPhoto by remember { mutableStateOf<VisitorPhoto?>(null) }
+    var selectedPhotoId by remember { mutableStateOf<String?>(null) }
+    var photoPendingEdit by remember { mutableStateOf<VisitorPhoto?>(null) }
     var photoPendingDeletion by remember { mutableStateOf<VisitorPhoto?>(null) }
+
+    val selectedPhoto = remember(selectedPhotoId, uiState.photos) {
+        selectedPhotoId?.let { id -> uiState.photos.firstOrNull { it.id == id } }
+    }
+
+    LaunchedEffect(uiState.editCaptionSuccess) {
+        if (uiState.editCaptionSuccess) {
+            photoPendingEdit = null
+            onConsumeEditCaptionSuccess()
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -228,7 +262,9 @@ fun PlaceGalleryScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = onRefresh,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -270,7 +306,7 @@ fun PlaceGalleryScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Jadilah yang pertama membagikan momen terbaikmu di destinasi ini! Format JPG/PNG/WebP maksimal 5 MB.",
+                        text = "Jadilah yang pertama membagikan momen terbaikmu di destinasi ini! Foto besar otomatis dioptimalkan sebelum diunggah.",
                         fontFamily = Lato,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -291,26 +327,69 @@ fun PlaceGalleryScreen(
                         VisitorPhotoCard(
                             photo = photo,
                             isOwner = isOwner,
-                            onClick = { selectedPhoto = photo },
+                            onClick = { selectedPhotoId = photo.id },
                             onDeleteClick = { photoPendingDeletion = photo }
                         )
+                    }
+
+                    if (uiState.hasMore) {
+                        item(key = "load_more_photos", span = { GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (uiState.isLoadingMore) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = colorScheme.primary
+                                    )
+                                } else {
+                                    JelajahKotaOutlinedButton(
+                                        text = "Muat Foto Lainnya",
+                                        onClick = onLoadMore
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    val lightboxPhoto = selectedPhoto
-    if (lightboxPhoto != null) {
-        val isOwner = uiState.currentUser != null && lightboxPhoto.userId == uiState.currentUser.id
+    if (selectedPhoto != null) {
+        val isOwner = uiState.currentUser != null && selectedPhoto.userId == uiState.currentUser.id
         PhotoLightboxDialog(
-            photo = lightboxPhoto,
+            photo = selectedPhoto,
             isOwner = isOwner,
-            onDismiss = { selectedPhoto = null },
+            onDismiss = { selectedPhotoId = null },
+            onEditCaptionClick = {
+                onDismissError()
+                photoPendingEdit = selectedPhoto
+            },
             onDeleteClick = {
-                selectedPhoto = null
-                photoPendingDeletion = lightboxPhoto
+                selectedPhotoId = null
+                photoPendingDeletion = selectedPhoto
             }
+        )
+    }
+
+    val toEdit = photoPendingEdit
+    if (toEdit != null) {
+        EditPhotoCaptionDialog(
+            initialCaption = toEdit.caption,
+            isSaving = uiState.isSavingCaption,
+            errorMessage = uiState.dialogErrorMessage,
+            onDismiss = {
+                if (!uiState.isSavingCaption) {
+                    onDismissError()
+                    photoPendingEdit = null
+                }
+            },
+            onSave = { caption -> onUpdateCaption(toEdit.id, caption) }
         )
     }
 
@@ -395,23 +474,32 @@ private fun VisitorPhotoCard(
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
                         )
                     )
                     .padding(10.dp)
             ) {
                 Column {
-                    Text(
-                        text = photo.uploaderName,
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        color = White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        JelajahKotaUserAvatar(
+                            avatarUrl = photo.uploaderAvatarUrl,
+                            fullName = photo.uploaderName,
+                            size = 18.dp,
+                            contentDescription = photo.uploaderName
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = photo.uploaderName,
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     if (photo.caption.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = photo.caption,
                             fontFamily = Lato,
@@ -451,6 +539,7 @@ private fun PhotoLightboxDialog(
     photo: VisitorPhoto,
     isOwner: Boolean,
     onDismiss: () -> Unit,
+    onEditCaptionClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     Dialog(
@@ -480,6 +569,19 @@ private fun PhotoLightboxDialog(
                 horizontalArrangement = Arrangement.End
             ) {
                 if (isOwner) {
+                    IconButton(
+                        onClick = onEditCaptionClick,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit keterangan foto",
+                            tint = White
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                     IconButton(
                         onClick = onDeleteClick,
                         modifier = Modifier
@@ -512,7 +614,7 @@ private fun PhotoLightboxDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.65f))
+                    .background(Color.Black.copy(alpha = 0.72f))
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 16.dp)
             ) {
@@ -521,24 +623,45 @@ private fun PhotoLightboxDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = photo.uploaderName,
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = White
-                    )
-                    if (photo.createdAtLabel.isNotBlank()) {
-                        Text(
-                            text = photo.createdAtLabel,
-                            fontFamily = Lato,
-                            fontSize = 12.sp,
-                            color = White.copy(alpha = 0.75f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        JelajahKotaUserAvatar(
+                            avatarUrl = photo.uploaderAvatarUrl,
+                            fullName = photo.uploaderName,
+                            size = 34.dp,
+                            contentDescription = photo.uploaderName
                         )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = photo.uploaderName,
+                                fontFamily = Lato,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (photo.createdAtLabel.isNotBlank()) {
+                                val meta = if (photo.isEdited) {
+                                    "${photo.createdAtLabel} • Diedit"
+                                } else {
+                                    photo.createdAtLabel
+                                }
+                                Text(
+                                    text = meta,
+                                    fontFamily = Lato,
+                                    fontSize = 11.sp,
+                                    color = White.copy(alpha = 0.75f)
+                                )
+                            }
+                        }
                     }
                 }
                 if (photo.caption.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = photo.caption,
                         fontFamily = Lato,
@@ -546,10 +669,96 @@ private fun PhotoLightboxDialog(
                         lineHeight = 19.sp,
                         color = White.copy(alpha = 0.92f)
                     )
+                } else if (isOwner) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Tambah keterangan foto...",
+                        fontFamily = Lato,
+                        fontSize = 12.sp,
+                        color = White.copy(alpha = 0.65f),
+                        modifier = Modifier.clickable(onClick = onEditCaptionClick)
+                    )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun EditPhotoCaptionDialog(
+    initialCaption: String,
+    isSaving: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var caption by remember(initialCaption) { mutableStateOf(initialCaption) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        containerColor = colorScheme.surface,
+        titleContentColor = colorScheme.onSurface,
+        title = {
+            Text(
+                text = "Edit Keterangan Foto",
+                fontFamily = JosefinSans,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                JelajahKotaTextField(
+                    value = caption,
+                    onValueChange = { if (it.length <= VisitorPhoto.MAX_CAPTION_LENGTH) caption = it },
+                    label = "Keterangan (opsional)",
+                    placeholder = "Ceritakan momen di balik foto ini...",
+                    singleLine = false,
+                    enabled = !isSaving,
+                    supportingText = "${caption.length}/${VisitorPhoto.MAX_CAPTION_LENGTH}"
+                )
+                if (!errorMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = errorMessage,
+                        fontFamily = Lato,
+                        fontSize = 12.sp,
+                        color = colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isSaving,
+                onClick = { onSave(caption) }
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(
+                    text = if (isSaving) "Menyimpan..." else stringResource(R.string.action_save),
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.primary
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isSaving, onClick = onDismiss) {
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    fontFamily = Lato,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    )
 }
 
 @Composable
@@ -576,8 +785,8 @@ private fun UploadCaptionDialog(
             Column(modifier = Modifier.fillMaxWidth()) {
                 JelajahKotaAsyncImage(
                     imageUrl = previewUri.toString(),
-                    fallbackResId = 0,
-                    contentDescription = "Pratinjau foto yang dipilih",
+                    fallbackResId = R.drawable.img_destination_photo,
+                    contentDescription = "Pratinjau foto",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -587,17 +796,18 @@ private fun UploadCaptionDialog(
                 Spacer(modifier = Modifier.height(14.dp))
                 JelajahKotaTextField(
                     value = caption,
-                    onValueChange = { if (it.length <= 300) caption = it },
-                    label = "Keterangan Foto (Opsional)",
+                    onValueChange = { if (it.length <= VisitorPhoto.MAX_CAPTION_LENGTH) caption = it },
+                    label = "Keterangan (opsional)",
                     placeholder = "Ceritakan momen di balik foto ini...",
-                    singleLine = false
+                    singleLine = false,
+                    supportingText = "${caption.length}/${VisitorPhoto.MAX_CAPTION_LENGTH}"
                 )
             }
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(caption) }) {
                 Text(
-                    text = "Unggah",
+                    text = stringResource(R.string.gallery_upload),
                     fontFamily = Lato,
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.primary
@@ -607,7 +817,7 @@ private fun UploadCaptionDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(
-                    text = "Batal",
+                    text = stringResource(R.string.action_cancel),
                     fontFamily = Lato,
                     color = colorScheme.onSurfaceVariant
                 )

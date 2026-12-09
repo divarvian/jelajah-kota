@@ -1,8 +1,10 @@
 package com.arvian.jelajahkota.feature.auth
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.arvian.jelajahkota.core.domain.model.SignUpOutcome
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class SignUpUiState(
     val fullName: String = "",
     val email: String = "",
@@ -17,6 +20,9 @@ data class SignUpUiState(
     val confirmPassword: String = "",
     val agreeToTerms: Boolean = false,
     val isLoading: Boolean = false,
+    val isResendingVerification: Boolean = false,
+    val pendingVerificationEmail: String? = null,
+    val verificationResentMessage: String? = null,
     val errorMessage: String? = null,
     val isSuccess: Boolean = false
 )
@@ -81,8 +87,22 @@ class SignUpViewModel(
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val result = authRepository.signUp(trimmedName, trimmedEmail, state.password)
             result.fold(
-                onSuccess = {
-                    _uiState.update { it.copy(isLoading = false, isSuccess = true) }
+                onSuccess = { outcome ->
+                    when (outcome) {
+                        is SignUpOutcome.SignedIn -> {
+                            _uiState.update { it.copy(isLoading = false, isSuccess = true) }
+                        }
+                        is SignUpOutcome.EmailConfirmationRequired -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    pendingVerificationEmail = outcome.email,
+                                    verificationResentMessage = null,
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                    }
                 },
                 onFailure = { error ->
                     _uiState.update {
@@ -91,6 +111,37 @@ class SignUpViewModel(
                 }
             )
         }
+    }
+
+    fun resendVerificationEmail() {
+        val email = _uiState.value.pendingVerificationEmail ?: return
+        if (_uiState.value.isResendingVerification) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isResendingVerification = true, verificationResentMessage = null) }
+            val result = authRepository.resendVerificationEmail(email)
+            result.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isResendingVerification = false,
+                            verificationResentMessage = "Email verifikasi berhasil dikirim ulang ke $email."
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isResendingVerification = false,
+                            verificationResentMessage = error.message ?: "Gagal mengirim ulang email verifikasi."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun dismissVerificationDialog() {
+        _uiState.update { it.copy(pendingVerificationEmail = null, verificationResentMessage = null) }
     }
 
     fun consumeSuccess() {

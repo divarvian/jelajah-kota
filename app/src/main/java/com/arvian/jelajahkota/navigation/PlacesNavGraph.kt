@@ -11,7 +11,8 @@ import com.arvian.jelajahkota.feature.places.PlaceDetailViewModel
 
 internal fun NavGraphBuilder.placesNavGraph(
     navController: NavController,
-    container: AppContainer
+    container: AppContainer,
+    showMessage: (String) -> Unit = {}
 ) {
     composable<PlaceDetailDestination> { backStackEntry ->
         val destination: PlaceDetailDestination = backStackEntry.toRoute()
@@ -39,7 +40,8 @@ internal fun NavGraphBuilder.placesNavGraph(
             },
             onNavigateToSignIn = {
                 navController.navigate(SignInDestination)
-            }
+            },
+            onShowMessage = showMessage
         )
     }
 }

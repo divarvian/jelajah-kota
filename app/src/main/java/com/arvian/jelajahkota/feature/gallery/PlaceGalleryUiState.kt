@@ -11,7 +11,13 @@ data class PlaceGalleryUiState(
     val photos: List<VisitorPhoto> = emptyList(),
     val currentUser: User? = null,
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
     val isUploading: Boolean = false,
+    val isSavingCaption: Boolean = false,
+    val editCaptionSuccess: Boolean = false,
+    val dialogErrorMessage: String? = null,
     val errorMessage: String? = null,
     val actionMessage: String? = null
 ) {

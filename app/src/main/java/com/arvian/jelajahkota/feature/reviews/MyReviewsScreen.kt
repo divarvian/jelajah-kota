@@ -18,9 +18,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,18 +65,29 @@ fun MyReviewsRoute(
         }
     }
 
+    LaunchedEffect(uiState.errorMessage) {
+        val error = uiState.errorMessage
+        if (error != null && uiState.dialogErrorMessage == null) {
+            viewModel.clearError()
+            onShowMessage(error)
+        }
+    }
+
     MyReviewsScreen(
         uiState = uiState,
         onNavigateBack = onNavigateBack,
         onPlaceClick = onNavigateToPlaceDetail,
         onExploreClick = onNavigateToExplore,
+        onRefresh = viewModel::refresh,
         onUpdateReview = viewModel::updateReview,
         onDeleteReview = viewModel::deleteReview,
+        onConsumeEditSuccess = viewModel::consumeEditSuccess,
         onDismissError = viewModel::clearError,
         modifier = modifier
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MyReviewsScreen(
     uiState: MyReviewsUiState,
@@ -84,11 +97,20 @@ fun MyReviewsScreen(
     onUpdateReview: (reviewId: String, rating: Int, content: String) -> Unit,
     onDeleteReview: (reviewId: String) -> Unit,
     onDismissError: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRefresh: () -> Unit = {},
+    onConsumeEditSuccess: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
     var editingReview by remember { mutableStateOf<Review?>(null) }
     var deletingReview by remember { mutableStateOf<Review?>(null) }
+
+    LaunchedEffect(uiState.editSuccess) {
+        if (uiState.editSuccess) {
+            editingReview = null
+            onConsumeEditSuccess()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -101,78 +123,86 @@ fun MyReviewsScreen(
             onNavigateBack = onNavigateBack
         )
 
-        if (uiState.isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(color = colorScheme.primary)
-            }
-        } else if (uiState.reviews.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RateReview,
-                            contentDescription = null,
-                            tint = colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(34.dp)
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            if (uiState.isLoading) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = colorScheme.primary)
+                }
+            } else if (uiState.reviews.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.RateReview,
+                                contentDescription = null,
+                                tint = colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "Belum Ada Ulasan",
+                            fontFamily = JosefinSans,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = colorScheme.onBackground
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Bagikan pengalaman wisata Anda di destinasi Kota Malang agar membantu penjelajah lainnya!",
+                            fontFamily = Lato,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(22.dp))
+                        JelajahKotaPrimaryButton(
+                            text = stringResource(R.string.action_explore_destinations),
+                            onClick = onExploreClick,
+                            modifier = Modifier.fillMaxWidth(0.7f)
                         )
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Belum Ada Ulasan",
-                        fontFamily = JosefinSans,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Bagikan pengalaman wisata Anda di destinasi Kota Malang agar membantu penjelajah lainnya!",
-                        fontFamily = Lato,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(22.dp))
-                    JelajahKotaPrimaryButton(
-                        text = stringResource(R.string.action_explore_destinations),
-                        onClick = onExploreClick,
-                        modifier = Modifier.fillMaxWidth(0.7f)
-                    )
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                items(uiState.reviews, key = { it.id }) { review ->
-                    ReviewItemCard(
-                        review = review,
-                        isOwner = true,
-                        showPlaceName = true,
-                        onPlaceClick = { onPlaceClick(review.placeId) },
-                        onEditClick = { editingReview = review },
-                        onDeleteClick = { deletingReview = review }
-                    )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(uiState.reviews, key = { it.id }) { review ->
+                        ReviewItemCard(
+                            review = review,
+                            isOwner = true,
+                            showPlaceName = true,
+                            onPlaceClick = { onPlaceClick(review.placeId) },
+                            onEditClick = {
+                                onDismissError()
+                                editingReview = review
+                            },
+                            onDeleteClick = { deletingReview = review }
+                        )
+                    }
                 }
             }
         }
@@ -186,16 +216,15 @@ fun MyReviewsScreen(
             initialRating = toEdit.rating.roundToInt().coerceIn(1, 5),
             initialContent = toEdit.content,
             isSubmitting = uiState.isSubmitting,
-            errorMessage = uiState.errorMessage,
+            errorMessage = uiState.dialogErrorMessage,
             onDismiss = {
-                onDismissError()
-                editingReview = null
+                if (!uiState.isSubmitting) {
+                    onDismissError()
+                    editingReview = null
+                }
             },
             onSubmit = { rating, content ->
                 onUpdateReview(toEdit.id, rating, content)
-                if (content.isNotBlank()) {
-                    editingReview = null
-                }
             }
         )
     }

@@ -6,6 +6,7 @@ import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.User
+import com.arvian.jelajahkota.core.domain.model.VisitPlan
 
 @Immutable
 data class HomeUiState(
@@ -13,6 +14,8 @@ data class HomeUiState(
     val isRefreshing: Boolean = false,
     val user: User? = null,
     val unreadNotificationsCount: Int = 0,
+    val upcomingReminders: List<VisitPlan> = emptyList(),
+    val planRemindersEnabled: Boolean = false,
     val allPlaces: List<Place> = emptyList(),
     val cityDestinations: List<CityDestination> = emptyList(),
     val categories: List<CategoryItem> = emptyList(),

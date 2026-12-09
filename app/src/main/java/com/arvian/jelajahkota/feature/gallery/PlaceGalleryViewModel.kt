@@ -3,6 +3,7 @@ package com.arvian.jelajahkota.feature.gallery
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.model.VisitorPhoto
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
 import com.arvian.jelajahkota.core.domain.repository.GalleryRepository
@@ -26,6 +27,9 @@ class PlaceGalleryViewModel(
 
     init {
         observeGallery()
+        viewModelScope.launch {
+            galleryRepository.refreshPhotosForPlace(placeId)
+        }
     }
 
     private fun observeGallery() {
@@ -33,18 +37,45 @@ class PlaceGalleryViewModel(
             combine(
                 galleryRepository.getPhotosForPlace(placeId),
                 placesRepository.getPlaceById(placeId),
-                authRepository.getCurrentUser()
-            ) { photos, place, user ->
-                Triple(photos, place?.name.orEmpty(), user)
-            }.collect { (photos, placeName, user) ->
+                authRepository.getCurrentUser(),
+                galleryRepository.hasMorePhotosForPlace(placeId)
+            ) { photos, place, user, hasMore ->
+                GallerySnapshot(photos, place?.name.orEmpty(), user, hasMore)
+            }.collect { snapshot ->
                 _uiState.update { current ->
                     current.copy(
-                        placeName = placeName,
-                        photos = photos,
-                        currentUser = user,
+                        placeName = snapshot.placeName,
+                        photos = snapshot.photos,
+                        currentUser = snapshot.user,
+                        hasMore = snapshot.hasMore,
                         isLoading = false
                     )
                 }
+            }
+        }
+    }
+
+    fun refresh() {
+        if (_uiState.value.isRefreshing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true) }
+            try {
+                galleryRepository.refreshPhotosForPlace(placeId)
+            } finally {
+                _uiState.update { it.copy(isRefreshing = false) }
+            }
+        }
+    }
+
+    fun loadMore() {
+        val state = _uiState.value
+        if (state.isLoadingMore || !state.hasMore) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMore = true) }
+            try {
+                galleryRepository.loadMorePhotosForPlace(placeId)
+            } finally {
+                _uiState.update { it.copy(isLoadingMore = false) }
             }
         }
     }
@@ -79,6 +110,38 @@ class PlaceGalleryViewModel(
         }
     }
 
+    fun updateCaption(photoId: String, caption: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingCaption = true, dialogErrorMessage = null, errorMessage = null) }
+            val result = galleryRepository.updatePhotoCaption(
+                photoId = photoId,
+                caption = caption.trim().take(VisitorPhoto.MAX_CAPTION_LENGTH)
+            )
+            result.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isSavingCaption = false,
+                            editCaptionSuccess = true,
+                            dialogErrorMessage = null,
+                            actionMessage = "Keterangan foto berhasil diperbarui."
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    val message = error.message ?: "Gagal memperbarui keterangan foto."
+                    _uiState.update {
+                        it.copy(
+                            isSavingCaption = false,
+                            dialogErrorMessage = message,
+                            errorMessage = message
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun deletePhoto(photo: VisitorPhoto) {
         viewModelScope.launch {
             _uiState.update { it.copy(errorMessage = null) }
@@ -96,17 +159,28 @@ class PlaceGalleryViewModel(
         }
     }
 
+    fun consumeEditCaptionSuccess() {
+        _uiState.update { it.copy(editCaptionSuccess = false) }
+    }
+
     fun reportError(message: String) {
         _uiState.update { it.copy(errorMessage = message) }
     }
 
     fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
+        _uiState.update { it.copy(errorMessage = null, dialogErrorMessage = null) }
     }
 
     fun consumeActionMessage() {
         _uiState.update { it.copy(actionMessage = null) }
     }
+
+    private data class GallerySnapshot(
+        val photos: List<VisitorPhoto>,
+        val placeName: String,
+        val user: User?,
+        val hasMore: Boolean
+    )
 
     class Factory(
         private val galleryRepository: GalleryRepository,

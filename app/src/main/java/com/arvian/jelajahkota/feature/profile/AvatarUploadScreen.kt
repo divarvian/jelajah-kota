@@ -17,28 +17,36 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arvian.jelajahkota.core.common.media.ImageCompressor
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaOutlinedButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTopAppBar
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaUserAvatar
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
+import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,7 +57,8 @@ fun AvatarUploadRoute(
     viewModel: ProfileViewModel,
     onNavigateBack: () -> Unit,
     onSaved: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onShowMessage: (String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -62,25 +71,35 @@ fun AvatarUploadRoute(
         }
     }
 
+    LaunchedEffect(uiState.avatarRemoved) {
+        if (uiState.avatarRemoved) {
+            viewModel.consumeAvatarRemoved()
+            uiState.actionMessage?.let {
+                viewModel.consumeActionMessage()
+                onShowMessage(it)
+            }
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val readResult = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val mimeType = context.contentResolver.getType(uri)
-                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                            ?: error("Tidak dapat membaca file gambar yang dipilih.")
-                        Pair(bytes, mimeType)
-                    }
+                val prepared = withContext(Dispatchers.IO) {
+                    ImageCompressor.prepareFromUri(
+                        contentResolver = context.contentResolver,
+                        uri = uri,
+                        maxDimensionPx = ImageCompressor.AVATAR_MAX_DIMENSION_PX,
+                        targetMaxBytes = ImageCompressor.AVATAR_MAX_BYTES
+                    )
                 }
-                readResult.fold(
-                    onSuccess = { (bytes, mimeType) ->
-                        viewModel.uploadAvatarBytes(bytes, mimeType)
+                prepared.fold(
+                    onSuccess = { upload ->
+                        viewModel.uploadAvatarBytes(upload.bytes, upload.mimeType)
                     },
                     onFailure = { error ->
-                        viewModel.reportError(error.message ?: "Gagal membaca foto yang dipilih.")
+                        viewModel.reportError(error.message ?: "Gagal memproses foto yang dipilih.")
                     }
                 )
             }
@@ -94,6 +113,7 @@ fun AvatarUploadRoute(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
             )
         },
+        onRemovePhotoClick = viewModel::removeAvatar,
         onSaveClick = onNavigateBack,
         onNavigateBack = onNavigateBack,
         modifier = modifier
@@ -106,9 +126,11 @@ fun AvatarUploadScreen(
     onPickPhotoClick: () -> Unit,
     onSaveClick: () -> Unit,
     onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRemovePhotoClick: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    var showRemoveConfirm by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -164,9 +186,10 @@ fun AvatarUploadScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "Format JPG, PNG, atau WebP • Maksimal 2 MB",
+                text = "Foto besar otomatis dioptimalkan (maks. 512px) • Perubahan langsung tampil di ulasan & galeri Anda",
                 fontFamily = Lato,
                 fontSize = 12.sp,
+                lineHeight = 17.sp,
                 color = colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
@@ -190,6 +213,21 @@ fun AvatarUploadScreen(
                 enabled = !uiState.isSaving
             )
 
+            if (uiState.hasCustomAvatar) {
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    enabled = !uiState.isSaving,
+                    onClick = { showRemoveConfirm = true }
+                ) {
+                    Text(
+                        text = "Hapus Foto Profil",
+                        fontFamily = Lato,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.error
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.weight(1f))
 
             if (uiState.isSaving) {
@@ -210,6 +248,47 @@ fun AvatarUploadScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+
+    if (showRemoveConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemoveConfirm = false },
+            containerColor = colorScheme.surface,
+            title = {
+                Text(
+                    text = "Hapus Foto Profil",
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Foto profil Anda akan dihapus dan diganti dengan inisial monogram nama Anda.",
+                    fontFamily = Lato,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRemoveConfirm = false
+                        onRemovePhotoClick()
+                    }
+                ) {
+                    Text(
+                        text = "Hapus",
+                        fontFamily = Lato,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveConfirm = false }) {
+                    Text(text = "Batal", fontFamily = Lato)
+                }
+            }
+        )
     }
 }
 

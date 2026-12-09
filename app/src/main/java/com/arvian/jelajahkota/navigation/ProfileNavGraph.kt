@@ -18,7 +18,8 @@ private fun createProfileFactory(container: AppContainer): ProfileViewModel.Fact
         favoritesRepository = container.favoritesRepository,
         plansRepository = container.plansRepository,
         reviewsRepository = container.reviewsRepository,
-        locationProvider = container.locationProvider
+        locationProvider = container.locationProvider,
+        planReminderScheduler = container.planReminderScheduler
     )
 
 internal fun NavGraphBuilder.profileNavGraph(
@@ -31,6 +32,12 @@ internal fun NavGraphBuilder.profileNavGraph(
         SettingsRoute(
             viewModel = profileViewModel,
             onNavigateBack = { navController.safePopBackStack() },
+            onAccountDeleted = {
+                container.mainShellCoordinator.resetToHome()
+                navController.navigate(SignInDestination) {
+                    popUpTo(0) { inclusive = true }
+                }
+            },
             onShowMessage = showMessage
         )
     }
@@ -55,7 +62,8 @@ internal fun NavGraphBuilder.profileNavGraph(
             onSaved = {
                 showMessage("Foto profil berhasil diperbarui!")
                 navController.safePopBackStack()
-            }
+            },
+            onShowMessage = showMessage
         )
     }
 }

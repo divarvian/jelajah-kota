@@ -22,7 +22,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,20 +35,29 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arvian.jelajahkota.core.designsystem.component.InfoModalDialog
+import com.arvian.jelajahkota.core.designsystem.component.InfoSection
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPasswordTextField
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaPrimaryButton
 import com.arvian.jelajahkota.core.designsystem.component.JelajahKotaTextField
@@ -84,6 +95,8 @@ fun SignUpRoute(
         onConfirmPasswordChange = viewModel::onConfirmPasswordChange,
         onAgreeToTermsChange = viewModel::onAgreeToTermsChange,
         onSignUpClick = viewModel::signUp,
+        onResendVerification = viewModel::resendVerificationEmail,
+        onDismissVerification = viewModel::dismissVerificationDialog,
         onNavigateBack = onNavigateBack,
         onNavigateToSignIn = onNavigateToSignIn,
         onContinueAsGuest = onContinueAsGuest,
@@ -104,9 +117,12 @@ fun SignUpScreen(
     onNavigateToSignIn: () -> Unit,
     modifier: Modifier = Modifier,
     canNavigateBack: Boolean = false,
-    onContinueAsGuest: (() -> Unit)? = null
+    onContinueAsGuest: (() -> Unit)? = null,
+    onResendVerification: () -> Unit = {},
+    onDismissVerification: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    var showTermsDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -244,9 +260,7 @@ fun SignUpScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onAgreeToTermsChange(!uiState.agreeToTerms) },
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Checkbox(
@@ -257,13 +271,32 @@ fun SignUpScreen(
                         uncheckedColor = colorScheme.outlineVariant
                     )
                 )
+                val linkStyle = TextLinkStyles(
+                    style = SpanStyle(
+                        color = colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        textDecoration = TextDecoration.Underline
+                    )
+                )
                 val termsText = buildAnnotatedString {
                     append("Saya menyetujui ")
-                    withStyle(style = SpanStyle(color = colorScheme.primary, fontWeight = FontWeight.Bold)) {
+                    withLink(
+                        LinkAnnotation.Clickable(
+                            tag = "terms",
+                            styles = linkStyle,
+                            linkInteractionListener = { showTermsDialog = true }
+                        )
+                    ) {
                         append("Syarat Layanan")
                     }
                     append(" dan ")
-                    withStyle(style = SpanStyle(color = colorScheme.primary, fontWeight = FontWeight.Bold)) {
+                    withLink(
+                        LinkAnnotation.Clickable(
+                            tag = "privacy",
+                            styles = linkStyle,
+                            linkInteractionListener = { showTermsDialog = true }
+                        )
+                    ) {
                         append("Kebijakan Privasi.")
                     }
                 }
@@ -334,6 +367,109 @@ fun SignUpScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    val verifyEmail = uiState.pendingVerificationEmail
+    if (verifyEmail != null) {
+        AlertDialog(
+            onDismissRequest = onDismissVerification,
+            containerColor = colorScheme.surface,
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MarkEmailRead,
+                        contentDescription = null,
+                        tint = colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = "Cek Email Anda",
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Pendaftaran berhasil! Kami telah mengirim tautan verifikasi ke $verifyEmail. Buka email tersebut lalu masuk ke akun Anda.",
+                        fontFamily = Lato,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    if (!uiState.verificationResentMessage.isNullOrBlank()) {
+                        Text(
+                            text = uiState.verificationResentMessage,
+                            fontFamily = Lato,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDismissVerification()
+                        onNavigateToSignIn()
+                    }
+                ) {
+                    Text(
+                        text = "Ke Halaman Masuk",
+                        fontFamily = Lato,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.primary
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !uiState.isResendingVerification,
+                    onClick = onResendVerification
+                ) {
+                    Text(
+                        text = if (uiState.isResendingVerification) "Mengirim..." else "Kirim Ulang Email",
+                        fontFamily = Lato,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        )
+    }
+
+    if (showTermsDialog) {
+        InfoModalDialog(
+            title = "Syarat Layanan & Privasi",
+            sections = listOf(
+                InfoSection(
+                    heading = "Konten Publik",
+                    body = "Ulasan dan foto galeri yang Anda kirim akan ditampilkan kepada pengunjung lain beserta nama tampilan dan foto profil publik Anda. Anda dapat mengubah atau menghapus konten Anda kapan saja."
+                ),
+                InfoSection(
+                    heading = "Data Pribadi",
+                    body = "Email, nomor HP, tanggal lahir, jenis kelamin, favorit, dan rencana kunjungan disimpan privat dengan kebijakan Row-Level Security (RLS) sehingga hanya Anda yang dapat mengaksesnya."
+                ),
+                InfoSection(
+                    heading = "Hak Hapus Akun",
+                    body = "Anda dapat menghapus akun beserta seluruh data dan file foto secara permanen kapan saja melalui menu Pengaturan."
+                )
+            ),
+            onDismiss = { showTermsDialog = false }
+        )
     }
 }
 

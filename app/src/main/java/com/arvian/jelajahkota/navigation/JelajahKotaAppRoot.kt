@@ -166,7 +166,8 @@ fun JelajahKotaAppRoot(
                 }
                 placesNavGraph(
                     navController = navController,
-                    container = container
+                    container = container,
+                    showMessage = showMessage
                 )
                 plansNavGraph(
                     navController = navController,

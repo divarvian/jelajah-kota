@@ -1,5 +1,6 @@
 package com.arvian.jelajahkota.feature.favorites
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -13,11 +14,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class FavoritesUiState(
     val favoritePlaces: List<Place> = emptyList(),
     val searchQuery: String = "",
     val isLoggedIn: Boolean = true,
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val errorMessage: String? = null
 ) {
     val filteredPlaces: List<Place>
         get() = if (searchQuery.isBlank()) {
@@ -46,10 +50,31 @@ class FavoritesViewModel(
         _uiState.update { it.copy(searchQuery = query) }
     }
 
+    fun refresh() {
+        if (_uiState.value.isRefreshing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true) }
+            try {
+                favoritesRepository.refresh()
+            } finally {
+                _uiState.update { it.copy(isRefreshing = false) }
+            }
+        }
+    }
+
     fun toggleFavorite(placeId: String) {
         viewModelScope.launch {
-            favoritesRepository.toggleFavorite(placeId)
+            val result = favoritesRepository.toggleFavorite(placeId)
+            result.onFailure { error ->
+                _uiState.update {
+                    it.copy(errorMessage = error.message ?: "Gagal memperbarui daftar favorit.")
+                }
+            }
         }
+    }
+
+    fun consumeErrorMessage() {
+        _uiState.update { it.copy(errorMessage = null) }
     }
 
     private fun loadFavorites() {

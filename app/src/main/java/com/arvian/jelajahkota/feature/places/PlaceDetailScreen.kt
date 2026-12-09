@@ -84,11 +84,20 @@ fun PlaceDetailRoute(
     modifier: Modifier = Modifier,
     onNavigateToReviews: (String) -> Unit = {},
     onNavigateToGallery: ((String) -> Unit)? = null,
-    onNavigateToSignIn: () -> Unit = {}
+    onNavigateToSignIn: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var pendingAuthAction by remember { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(uiState.errorMessage) {
+        val error = uiState.errorMessage
+        if (error != null) {
+            viewModel.consumeErrorMessage()
+            onShowMessage(error)
+        }
+    }
 
     PlaceDetailScreen(
         uiState = uiState,

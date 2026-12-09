@@ -19,7 +19,10 @@ import kotlinx.coroutines.launch
 data class MyReviewsUiState(
     val reviews: List<Review> = emptyList(),
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
     val isSubmitting: Boolean = false,
+    val editSuccess: Boolean = false,
+    val dialogErrorMessage: String? = null,
     val errorMessage: String? = null,
     val actionMessage: String? = null
 )
@@ -35,6 +38,21 @@ class MyReviewsViewModel(
 
     init {
         observeMyReviews()
+        viewModelScope.launch {
+            reviewsRepository.refreshMyReviews()
+        }
+    }
+
+    fun refresh() {
+        if (_uiState.value.isRefreshing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true) }
+            try {
+                reviewsRepository.refreshMyReviews()
+            } finally {
+                _uiState.update { it.copy(isRefreshing = false) }
+            }
+        }
     }
 
     private fun observeMyReviews() {
@@ -66,12 +84,20 @@ class MyReviewsViewModel(
 
     fun updateReview(reviewId: String, rating: Int, content: String) {
         val trimmed = content.trim()
-        if (trimmed.isBlank()) {
-            _uiState.update { it.copy(errorMessage = "Isi ulasan tidak boleh kosong.") }
+        val validationError = when {
+            trimmed.isBlank() -> "Isi ulasan tidak boleh kosong."
+            trimmed.length < Review.MIN_CONTENT_LENGTH ->
+                "Isi ulasan minimal ${Review.MIN_CONTENT_LENGTH} karakter."
+            trimmed.length > Review.MAX_CONTENT_LENGTH ->
+                "Isi ulasan maksimal ${Review.MAX_CONTENT_LENGTH} karakter."
+            else -> null
+        }
+        if (validationError != null) {
+            _uiState.update { it.copy(dialogErrorMessage = validationError, errorMessage = validationError) }
             return
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
+            _uiState.update { it.copy(isSubmitting = true, dialogErrorMessage = null, errorMessage = null) }
             val result = reviewsRepository.updateReview(
                 reviewId = reviewId,
                 rating = rating.coerceIn(1, 5).toDouble(),
@@ -80,12 +106,22 @@ class MyReviewsViewModel(
             result.fold(
                 onSuccess = {
                     _uiState.update {
-                        it.copy(isSubmitting = false, actionMessage = "Ulasan berhasil diperbarui.")
+                        it.copy(
+                            isSubmitting = false,
+                            editSuccess = true,
+                            dialogErrorMessage = null,
+                            actionMessage = "Ulasan berhasil diperbarui."
+                        )
                     }
                 },
                 onFailure = { error ->
+                    val message = error.message ?: "Gagal memperbarui ulasan."
                     _uiState.update {
-                        it.copy(isSubmitting = false, errorMessage = error.message ?: "Gagal memperbarui ulasan.")
+                        it.copy(
+                            isSubmitting = false,
+                            dialogErrorMessage = message,
+                            errorMessage = message
+                        )
                     }
                 }
             )
@@ -104,11 +140,18 @@ class MyReviewsViewModel(
                 },
                 onFailure = { error ->
                     _uiState.update {
-                        it.copy(isSubmitting = false, errorMessage = error.message ?: "Gagal menghapus ulasan.")
+                        it.copy(
+                            isSubmitting = false,
+                            errorMessage = error.message ?: "Gagal menghapus ulasan."
+                        )
                     }
                 }
             )
         }
+    }
+
+    fun consumeEditSuccess() {
+        _uiState.update { it.copy(editSuccess = false) }
     }
 
     fun consumeActionMessage() {
@@ -116,7 +159,7 @@ class MyReviewsViewModel(
     }
 
     fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
+        _uiState.update { it.copy(errorMessage = null, dialogErrorMessage = null) }
     }
 
     class Factory(

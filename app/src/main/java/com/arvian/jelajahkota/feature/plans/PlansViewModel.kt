@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
+import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.repository.PlansRepository
@@ -21,10 +22,16 @@ import java.time.Month
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 
+enum class PlanFilterTab(val label: String) {
+    UPCOMING("Mendatang"),
+    COMPLETED("Selesai")
+}
+
 @Immutable
 data class PlansUiState(
     val selectedPlace: Place? = null,
     val savedPlans: List<VisitPlan> = emptyList(),
+    val selectedFilter: PlanFilterTab = PlanFilterTab.UPCOMING,
     val isLoggedIn: Boolean = true,
     val minSelectableDate: LocalDate = LocalDate.now(),
     val displayedMonth: YearMonth = YearMonth.now(),
@@ -33,10 +40,28 @@ data class PlansUiState(
     val visitorCount: Int = 2,
     val notes: String = "",
     val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
     val isSaving: Boolean = false,
     val saveSuccess: Boolean = false,
+    val editSuccess: Boolean = false,
+    val dialogErrorMessage: String? = null,
+    val actionMessage: String? = null,
     val errorMessage: String? = null
 ) {
+    val upcomingPlans: List<VisitPlan>
+        get() = savedPlans.filter { it.statusOn(minSelectableDate) != VisitPlanStatus.COMPLETED }
+            .sortedBy { it.startEpochDay }
+
+    val completedPlans: List<VisitPlan>
+        get() = savedPlans.filter { it.statusOn(minSelectableDate) == VisitPlanStatus.COMPLETED }
+            .sortedByDescending { it.endEpochDay }
+
+    val filteredPlans: List<VisitPlan>
+        get() = when (selectedFilter) {
+            PlanFilterTab.UPCOMING -> upcomingPlans
+            PlanFilterTab.COMPLETED -> completedPlans
+        }
+
     val durationDays: Int
         get() = (ChronoUnit.DAYS.between(startDate, endDate).toInt() + 1).coerceAtLeast(1)
 
@@ -171,6 +196,22 @@ class PlansViewModel(
         }
     }
 
+    fun selectFilter(tab: PlanFilterTab) {
+        _uiState.update { it.copy(selectedFilter = tab) }
+    }
+
+    fun refresh() {
+        if (_uiState.value.isRefreshing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true) }
+            try {
+                plansRepository.refresh()
+            } finally {
+                _uiState.update { it.copy(isRefreshing = false) }
+            }
+        }
+    }
+
     fun previousMonth() {
         _uiState.update { current ->
             if (!current.canNavigatePreviousMonth) current
@@ -218,20 +259,88 @@ class PlansViewModel(
     }
 
     fun incrementVisitors() {
-        _uiState.update { it.copy(visitorCount = (it.visitorCount + 1).coerceAtMost(50)) }
+        _uiState.update { it.copy(visitorCount = (it.visitorCount + 1).coerceAtMost(VisitPlan.MAX_VISITORS)) }
     }
 
     fun decrementVisitors() {
-        _uiState.update { it.copy(visitorCount = (it.visitorCount - 1).coerceAtLeast(1)) }
+        _uiState.update { it.copy(visitorCount = (it.visitorCount - 1).coerceAtLeast(VisitPlan.MIN_VISITORS)) }
     }
 
     fun onNotesChanged(notes: String) {
-        _uiState.update { it.copy(notes = notes) }
+        if (notes.length <= VisitPlan.MAX_NOTES_LENGTH) {
+            _uiState.update { it.copy(notes = notes) }
+        }
+    }
+
+    fun updatePlan(
+        planId: String,
+        startEpochDay: Long,
+        endEpochDay: Long,
+        visitorCount: Int,
+        notes: String
+    ) {
+        if (endEpochDay < startEpochDay) {
+            _uiState.update {
+                it.copy(dialogErrorMessage = "Tanggal selesai tidak boleh sebelum tanggal mulai.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, dialogErrorMessage = null, errorMessage = null) }
+            val result = plansRepository.updatePlan(
+                planId = planId,
+                startEpochDay = startEpochDay,
+                endEpochDay = endEpochDay,
+                visitorCount = visitorCount.coerceIn(VisitPlan.MIN_VISITORS, VisitPlan.MAX_VISITORS),
+                notes = notes.trim().take(VisitPlan.MAX_NOTES_LENGTH)
+            )
+            result.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            editSuccess = true,
+                            dialogErrorMessage = null,
+                            actionMessage = "Rencana kunjungan berhasil diperbarui."
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    val message = error.message ?: "Gagal memperbarui rencana kunjungan."
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            dialogErrorMessage = message,
+                            errorMessage = message
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun deletePlan(planId: String) {
         viewModelScope.launch {
-            plansRepository.deletePlan(planId)
+            _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+            val result = plansRepository.deletePlan(planId)
+            result.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            actionMessage = "Rencana kunjungan berhasil dihapus."
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = error.message ?: "Gagal menghapus rencana kunjungan."
+                        )
+                    }
+                }
+            )
         }
     }
 
@@ -249,11 +358,12 @@ class PlansViewModel(
             placeName = place.name,
             placeLocation = place.location,
             imageResId = place.imageResId,
+            imageUrl = place.imageUrl,
             startDate = state.departureFormatted,
             endDate = state.returnFormatted,
             durationDays = state.durationDays,
             visitorCount = state.visitorCount,
-            notes = state.notes.trim(),
+            notes = state.notes.trim().take(VisitPlan.MAX_NOTES_LENGTH),
             startEpochDay = state.startDate.toEpochDay(),
             endEpochDay = state.endDate.toEpochDay()
         )
@@ -276,6 +386,18 @@ class PlansViewModel(
 
     fun consumeSaveSuccess() {
         _uiState.update { it.copy(saveSuccess = false) }
+    }
+
+    fun consumeEditSuccess() {
+        _uiState.update { it.copy(editSuccess = false) }
+    }
+
+    fun consumeActionMessage() {
+        _uiState.update { it.copy(actionMessage = null) }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null, dialogErrorMessage = null) }
     }
 
     class Factory(

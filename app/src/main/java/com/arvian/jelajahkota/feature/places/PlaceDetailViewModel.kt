@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -38,7 +39,8 @@ data class PlaceDetailUiState(
     val effectiveRating: Double = 0.0,
     val userLocation: UserCoordinates? = null,
     val isDescriptionExpanded: Boolean = false,
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null
 ) {
     val galleryImages: List<Int>
         get() {
@@ -98,48 +100,61 @@ class PlaceDetailViewModel(
 
     init {
         loadDetail()
+        viewModelScope.launch {
+            reviewsRepository.refreshReviewsForPlace(placeId)
+        }
     }
 
     private fun loadDetail() {
         viewModelScope.launch {
-            val authFlow = authRepository?.getCurrentUser()
-            if (authFlow != null) {
+            val loggedInFlow = authRepository?.getCurrentUser()
+                ?.let { flow -> combine(flow, flowOf(Unit)) { user, _ -> user != null } }
+                ?: flowOf(true)
+
+            combine(
                 combine(
                     placesRepository.getPlaceById(placeId),
                     favoritesRepository.isFavorite(placeId),
-                    reviewsRepository.getReviewsForPlace(placeId),
-                    authFlow,
-                    locationProvider.userLocation
-                ) { place, isFavorite, reviews, user, coords ->
-                    DetailSnapshot(place, isFavorite, reviews, isLoggedIn = user != null, userLocation = coords)
-                }.collect { snapshot ->
-                    applySnapshot(snapshot)
-                }
-            } else {
+                    reviewsRepository.getReviewsForPlace(placeId)
+                ) { place, isFavorite, reviews -> Triple(place, isFavorite, reviews) },
                 combine(
-                    placesRepository.getPlaceById(placeId),
-                    favoritesRepository.isFavorite(placeId),
-                    reviewsRepository.getReviewsForPlace(placeId),
-                    locationProvider.userLocation
-                ) { place, isFavorite, reviews, coords ->
-                    DetailSnapshot(place, isFavorite, reviews, isLoggedIn = true, userLocation = coords)
-                }.collect { snapshot ->
-                    applySnapshot(snapshot)
-                }
+                    loggedInFlow,
+                    locationProvider.userLocation,
+                    reviewsRepository.hasLoadedReviewsForPlace(placeId)
+                ) { loggedIn, coords, reviewsLoaded -> Triple(loggedIn, coords, reviewsLoaded) }
+            ) { (place, isFavorite, reviews), (loggedIn, coords, reviewsLoaded) ->
+                DetailSnapshot(
+                    place = place,
+                    isFavorite = isFavorite,
+                    reviews = reviews,
+                    isLoggedIn = loggedIn,
+                    userLocation = coords,
+                    reviewsLoaded = reviewsLoaded
+                )
+            }.collect { snapshot ->
+                applySnapshot(snapshot)
             }
         }
     }
 
     private fun applySnapshot(snapshot: DetailSnapshot) {
-        val liveCount = if (snapshot.reviews.isNotEmpty()) {
-            snapshot.reviews.size
-        } else {
-            snapshot.place?.reviewCount ?: 0
+        // Once reviews for this place are loaded, reflect exact live count (even 0 after deleting the last review)
+        // unless place reports more reviews due to pagination.
+        val placeCount = snapshot.place?.reviewCount ?: 0
+        val loadedSize = snapshot.reviews.size
+        val liveCount = when {
+            loadedSize > 0 -> maxOf(loadedSize, placeCount)
+            snapshot.reviewsLoaded -> 0
+            else -> placeCount
         }
-        val liveRating = if (snapshot.reviews.isNotEmpty()) {
-            (snapshot.reviews.map { it.rating }.average() * 10.0).roundToInt() / 10.0
-        } else {
-            snapshot.place?.rating ?: 0.0
+        val liveRating = when {
+            loadedSize > 0 && placeCount <= loadedSize ->
+                (snapshot.reviews.map { it.rating }.average() * 10.0).roundToInt() / 10.0
+            loadedSize > 0 ->
+                snapshot.place?.rating?.takeIf { it > 0.0 }
+                    ?: ((snapshot.reviews.map { it.rating }.average() * 10.0).roundToInt() / 10.0)
+            snapshot.reviewsLoaded -> 0.0
+            else -> snapshot.place?.rating ?: 0.0
         }
 
         _uiState.update { current ->
@@ -158,8 +173,17 @@ class PlaceDetailViewModel(
 
     fun toggleFavorite() {
         viewModelScope.launch {
-            favoritesRepository.toggleFavorite(placeId)
+            val result = favoritesRepository.toggleFavorite(placeId)
+            result.onFailure { error ->
+                _uiState.update {
+                    it.copy(errorMessage = error.message ?: "Gagal memperbarui daftar favorit.")
+                }
+            }
         }
+    }
+
+    fun consumeErrorMessage() {
+        _uiState.update { it.copy(errorMessage = null) }
     }
 
     fun toggleDescriptionExpanded() {
@@ -171,7 +195,8 @@ class PlaceDetailViewModel(
         val isFavorite: Boolean,
         val reviews: List<Review>,
         val isLoggedIn: Boolean,
-        val userLocation: UserCoordinates?
+        val userLocation: UserCoordinates?,
+        val reviewsLoaded: Boolean
     )
 
     class Factory(

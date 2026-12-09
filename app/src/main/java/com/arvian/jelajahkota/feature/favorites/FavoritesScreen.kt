@@ -25,10 +25,13 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,15 +65,25 @@ fun FavoritesRoute(
     bottomContentPadding: Dp = 0.dp,
     onNavigateToPlaceDetail: (String) -> Unit = {},
     onNavigateToExplore: () -> Unit = {},
-    onNavigateToSignIn: () -> Unit = {}
+    onNavigateToSignIn: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(uiState.errorMessage) {
+        val error = uiState.errorMessage
+        if (error != null) {
+            viewModel.consumeErrorMessage()
+            onShowMessage(error)
+        }
+    }
 
     FavoritesScreen(
         uiState = uiState,
         onSearchQueryChange = viewModel::onSearchQueryChange,
         onToggleFavorite = viewModel::toggleFavorite,
         onPlaceClick = onNavigateToPlaceDetail,
+        onRefresh = viewModel::refresh,
         onExploreClick = onNavigateToExplore,
         onSignInClick = onNavigateToSignIn,
         bottomContentPadding = bottomContentPadding,
@@ -78,6 +91,7 @@ fun FavoritesRoute(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FavoritesScreen(
     uiState: FavoritesUiState,
@@ -86,6 +100,7 @@ fun FavoritesScreen(
     onPlaceClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
+    onRefresh: () -> Unit = {},
     onExploreClick: () -> Unit = {},
     onSignInClick: () -> Unit = {}
 ) {
@@ -191,114 +206,121 @@ fun FavoritesScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (uiState.isLoading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = colorScheme.primary)
-                }
-            } else if (uiState.filteredPlaces.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(bottom = bottomContentPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(24.dp)
+            PullToRefreshBox(
+                isRefreshing = uiState.isRefreshing,
+                onRefresh = onRefresh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                if (uiState.isLoading) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.surfaceVariant),
-                            contentAlignment = Alignment.Center
+                        CircularProgressIndicator(color = colorScheme.primary)
+                    }
+                } else if (uiState.filteredPlaces.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = bottomContentPadding),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(24.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Favorite,
-                                contentDescription = null,
-                                tint = colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.size(32.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Favorite,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Text(
+                                text = if (uiState.searchQuery.isNotBlank()) "Tidak Ditemukan" else "Belum Ada Favorit",
+                                fontFamily = JosefinSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = colorScheme.onBackground
                             )
-                        }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
 
-                        Text(
-                            text = if (uiState.searchQuery.isNotBlank()) "Tidak Ditemukan" else "Belum Ada Favorit",
-                            fontFamily = JosefinSans,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            color = colorScheme.onBackground
-                        )
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Text(
-                            text = if (uiState.searchQuery.isNotBlank())
-                                "Tidak ada tempat favorit yang sesuai dengan kata kunci \"${uiState.searchQuery}\"."
-                            else
-                                "Jelajahi berbagai destinasi menarik dan ketuk tombol hati untuk menyimpannya di sini.",
-                            fontFamily = Lato,
-                            fontSize = 13.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-
-                        if (uiState.searchQuery.isBlank()) {
-                            Spacer(modifier = Modifier.height(20.dp))
-                            JelajahKotaPrimaryButton(
-                                text = "Mulai Jelajahi",
-                                onClick = onExploreClick,
-                                modifier = Modifier.fillMaxWidth(0.6f)
+                            Text(
+                                text = if (uiState.searchQuery.isNotBlank())
+                                    "Tidak ada tempat favorit yang sesuai dengan kata kunci \"${uiState.searchQuery}\"."
+                                else
+                                    "Jelajahi berbagai destinasi menarik dan ketuk tombol hati untuk menyimpannya di sini.",
+                                fontFamily = Lato,
+                                fontSize = 13.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
+
+                            if (uiState.searchQuery.isBlank()) {
+                                Spacer(modifier = Modifier.height(20.dp))
+                                JelajahKotaPrimaryButton(
+                                    text = "Mulai Jelajahi",
+                                    onClick = onExploreClick,
+                                    modifier = Modifier.fillMaxWidth(0.6f)
+                                )
+                            }
                         }
                     }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Tersimpan",
-                        fontFamily = Lato,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${uiState.filteredPlaces.size} Tempat",
-                        fontFamily = Lato,
-                        fontSize = 12.sp,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                }
+                } else {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Tersimpan",
+                                fontFamily = Lato,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = colorScheme.onBackground
+                            )
+                            Text(
+                                text = "${uiState.filteredPlaces.size} Tempat",
+                                fontFamily = Lato,
+                                fontSize = 12.sp,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
 
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(bottom = bottomContentPadding + 16.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    items(
-                        items = uiState.filteredPlaces,
-                        key = { it.id }
-                    ) { place ->
-                        FavoritePlaceCard(
-                            place = place,
-                            onToggleFavorite = { onToggleFavorite(place.id) },
-                            onPlaceClick = { onPlaceClick(place.id) }
-                        )
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(bottom = bottomContentPadding + 16.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            items(
+                                items = uiState.filteredPlaces,
+                                key = { it.id }
+                            ) { place ->
+                                FavoritePlaceCard(
+                                    place = place,
+                                    onToggleFavorite = { onToggleFavorite(place.id) },
+                                    onPlaceClick = { onPlaceClick(place.id) }
+                                )
+                            }
+                        }
                     }
                 }
             }
