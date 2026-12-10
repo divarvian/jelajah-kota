@@ -76,3 +76,14 @@ optimized to WebP (`max-width: 1280px`).
 | `places/place_waterfall_1.webp` | File:Air_Terjun_Coban_Rondo.jpg | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Air_Terjun_Coban_Rondo.jpg |
 | `places/place_waterfall_2.webp` | File:Coban Rondo 2021.jpg | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Coban_Rondo_2021.jpg |
 | `places/place_waterfall_3.webp` | File:Coban rondo waterfall.jpg | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Coban_rondo_waterfall.jpg |
+| `places/place_alun_malang_1.webp` | Alun-Alun Kota Malang garden sign (Wikimedia Commons) | CC BY 4.0 | https://commons.wikimedia.org/wiki/Category:Alun-Alun_Malang |
+| `places/place_alun_malang_2.webp` | File:Alun Alun Kota Malang.jpg | CC0 | https://commons.wikimedia.org/wiki/File:Alun_Alun_Kota_Malang.jpg |
+| `places/place_kampung_tridi_1.webp` | Kampung Tridi Malang photo 1 (Wikimedia Commons) | CC BY 2.0 | https://commons.wikimedia.org/wiki/Category:Kampung_Tridi |
+| `places/place_kampung_tridi_2.webp` | Kampung Tridi Malang photo 2 (Wikimedia Commons) | CC BY 2.0 | https://commons.wikimedia.org/wiki/Category:Kampung_Tridi |
+| `places/place_kampung_tridi_3.webp` | Kampung Tridi Malang photo 3 (Wikimedia Commons) | CC BY 2.0 | https://commons.wikimedia.org/wiki/Category:Kampung_Tridi |
+| `places/place_perpus_um_1.webp` | File:UM Library Reading Room 01.jpg | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:UM_Library_Reading_Room_01.jpg |
+| `places/place_perpus_um_2.webp` | File:UM Library Reading Room 02.jpg | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:UM_Library_Reading_Room_02.jpg |
+| `places/place_splendid_malang_1.webp` | File:Malang flower market 4.jpg | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Malang_flower_market_4.jpg |
+| `places/place_splendid_malang_2.webp` | File:Malang flower market 1.jpg | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Malang_flower_market_1.jpg |
+| `places/place_toko_oen_1.webp` | File:Toko Oen Kayutangan, Kota Malang.jpg | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:Toko_Oen_Kayutangan,_Kota_Malang.jpg |
+| `places/place_tuin_cafe_1.webp` | File:Tuin Cafe Malang.png | CC0 | https://commons.wikimedia.org/wiki/File:Tuin_Cafe_Malang.png |

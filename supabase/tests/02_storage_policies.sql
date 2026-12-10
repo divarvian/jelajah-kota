@@ -3,7 +3,12 @@
 -- Run locally with: supabase test db
 -- =============================================================================
 begin;
-select plan(6);
+select plan(7);
+
+select ok(
+    exists(select 1 from storage.buckets where id = 'catalog-media' and file_size_limit = 5242880),
+    'catalog-media storage bucket configured with 5MB limit'
+);
 
 select ok(
     exists(select 1 from storage.buckets where id = 'avatars' and file_size_limit = 2097152),

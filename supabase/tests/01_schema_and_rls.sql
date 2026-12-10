@@ -3,11 +3,12 @@
 -- Run locally with: supabase test db
 -- =============================================================================
 begin;
-select plan(46);
+select plan(55);
 
 -- 1. Core tables exist
 select has_table('public', 'profiles', 'profiles table exists');
 select has_table('public', 'public_profiles', 'public_profiles table exists');
+select has_table('public', 'user_roles', 'user_roles table exists');
 select has_table('public', 'cities', 'cities table exists');
 select has_table('public', 'categories', 'categories table exists');
 select has_table('public', 'places', 'places table exists');
@@ -249,6 +250,68 @@ select is(
     (select star_5 from public.get_place_review_summary('place_jodipan')),
     1,
     'get_place_review_summary returns exact star_5 count'
+);
+
+-- 9. Proposal V2: visit_plans.status explicit lifecycle & admin RBAC + ON DELETE RESTRICT
+update public.visit_plans set status = 'visited' where user_id = '11111111-1111-1111-1111-111111111111';
+select is(
+    (select status from public.visit_plans where user_id = '11111111-1111-1111-1111-111111111111' limit 1),
+    'visited',
+    'owner can update visit_plans.status to visited'
+);
+select throws_ok(
+    $$update public.visit_plans set status = 'bogus' where user_id = '11111111-1111-1111-1111-111111111111'$$,
+    '23514',
+    null,
+    'visit_plans rejects invalid status value'
+);
+
+select throws_ok(
+    $$insert into public.user_roles (user_id, role) values ('11111111-1111-1111-1111-111111111111', 'admin')$$,
+    '42501',
+    null,
+    'authenticated user cannot self-promote to admin in user_roles'
+);
+select throws_ok(
+    $$insert into public.places (id, city_id, category_id, name, location) values ('unauth_place', 'malang', 'cat_city', 'Hack Place', 'Malang')$$,
+    '42501',
+    null,
+    'non-admin authenticated user cannot insert into places'
+);
+select is(
+    (select count(*)::int from public.places where id = 'place_hidden'),
+    0,
+    'non-admin authenticated user cannot see unpublished draft places'
+);
+
+reset role;
+insert into public.user_roles (user_id, role)
+values ('22222222-2222-2222-2222-222222222222', 'admin')
+on conflict (user_id) do nothing;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
+
+select is(
+    (select count(*)::int from public.places where id = 'place_hidden'),
+    1,
+    'admin can inspect unpublished draft places'
+);
+insert into public.places (id, city_id, category_id, name, location, district, facilities, created_by, is_published)
+values ('place_admin_tmp', 'malang', 'cat_public_space', 'Taman Uji Admin', 'Jl. Uji No. 1, Malang', 'Klojen', array['Area Parkir', 'Toilet Umum'], '22222222-2222-2222-2222-222222222222', false);
+
+select throws_ok(
+    $$delete from public.places where id = 'place_jodipan'$$,
+    '23503',
+    null,
+    'ON DELETE RESTRICT blocks deleting a place that has user reviews/plans'
+);
+
+delete from public.places where id = 'place_admin_tmp';
+select is(
+    (select count(*)::int from public.places where id = 'place_admin_tmp'),
+    0,
+    'admin can delete an unreferenced place'
 );
 
 select * from finish();
