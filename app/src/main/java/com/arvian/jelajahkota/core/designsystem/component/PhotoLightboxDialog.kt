@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +81,8 @@ data class LightboxPhotoItem(
     val uploaderAvatarUrl: String? = null,
     val dateLabel: String? = null,
     val caption: String? = null,
+    val placeId: String? = null,
+    val placeName: String? = null,
     val isOwnedByCurrentUser: Boolean = false
 )
 
@@ -96,7 +99,8 @@ fun PhotoLightboxDialog(
     initialIndex: Int,
     onDismiss: () -> Unit,
     onEditCaptionClick: ((LightboxPhotoItem) -> Unit)? = null,
-    onDeleteClick: ((LightboxPhotoItem) -> Unit)? = null
+    onDeleteClick: ((LightboxPhotoItem) -> Unit)? = null,
+    onOpenPlaceClick: ((LightboxPhotoItem) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
     val safeInitial = initialIndex.coerceIn(0, items.lastIndex)
@@ -232,6 +236,7 @@ fun PhotoLightboxDialog(
             // Bottom metadata overlay (shown when uploader or caption exists)
             val hasMetadata = !currentItem.uploaderName.isNullOrBlank() ||
                 !currentItem.caption.isNullOrBlank() ||
+                !currentItem.placeName.isNullOrBlank() ||
                 (currentItem.isOwnedByCurrentUser && onEditCaptionClick != null)
             if (hasMetadata) {
                 Column(
@@ -280,6 +285,37 @@ fun PhotoLightboxDialog(
                             }
                         }
                         Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    if (!currentItem.placeName.isNullOrBlank() && onOpenPlaceClick != null) {
+                        Surface(
+                            onClick = { onOpenPlaceClick(currentItem) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.16f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Place,
+                                    contentDescription = null,
+                                    tint = White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Lihat Destinasi: ${currentItem.placeName}",
+                                    fontFamily = Lato,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
 
                     if (!currentItem.caption.isNullOrBlank()) {

@@ -72,7 +72,7 @@ class SupabaseProfileRepositoryImpl(
                     filter { eq("id", activeUser.id) }
                 }
                 .decodeSingle<ProfileDto>()
-                .toDomain()
+                .toDomain(isAdmin = activeUser.isAdmin)
             authRepository.updateCachedUser(saved)
             runCatching { onProfileUpdated?.invoke(saved) }
             Result.success(saved)
@@ -175,7 +175,7 @@ class SupabaseProfileRepositoryImpl(
                     filter { eq("id", activeUser.id) }
                 }
                 .decodeSingle<ProfileDto>()
-                .toDomain()
+                .toDomain(isAdmin = activeUser.isAdmin)
             authRepository.updateCachedUser(saved)
             runCatching { onProfileUpdated?.invoke(saved) }
             Result.success(saved)

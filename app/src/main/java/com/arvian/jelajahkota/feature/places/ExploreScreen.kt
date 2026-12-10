@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -50,6 +51,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -114,6 +116,7 @@ fun ExploreRoute(
     viewModel: ExploreViewModel,
     onNavigateToPlaceDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onAddPlaceClick: (() -> Unit)? = null,
     bottomContentPadding: Dp = 0.dp,
     reselectEvents: Flow<JelajahKotaTab> = emptyFlow(),
     onShowMessage: (String) -> Unit = {},
@@ -256,6 +259,7 @@ fun ExploreRoute(
         onToggleView = viewModel::onToggleView,
         onResetFilters = viewModel::onResetFilters,
         onPlaceClick = { place -> onNavigateToPlaceDetail(place.id) },
+        onAddPlaceClick = onAddPlaceClick,
         onRefresh = viewModel::onRefresh,
         bottomContentPadding = bottomContentPadding,
         modifier = modifier
@@ -274,6 +278,7 @@ fun ExploreScreen(
     onResetFilters: () -> Unit,
     onPlaceClick: (Place) -> Unit,
     modifier: Modifier = Modifier,
+    onAddPlaceClick: (() -> Unit)? = null,
     gridState: LazyGridState = rememberLazyGridState(),
     categoryRowState: LazyListState = rememberLazyListState(),
     cityRowState: LazyListState = rememberLazyListState(),
@@ -301,7 +306,30 @@ fun ExploreScreen(
         JelajahKotaTopAppBar(
             title = "Eksplorasi Destinasi",
             subtitle = exploreSubtitle,
-            isTitleCentered = true
+            isTitleCentered = true,
+            actions = {
+                if (uiState.isAdmin && onAddPlaceClick != null) {
+                    IconButton(
+                        onClick = onAddPlaceClick,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Tambah tempat baru",
+                                tint = colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
         )
 
         Column(

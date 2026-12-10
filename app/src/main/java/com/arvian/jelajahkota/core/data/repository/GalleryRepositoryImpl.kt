@@ -7,6 +7,7 @@ import com.arvian.jelajahkota.core.domain.model.VisitorPhoto
 import com.arvian.jelajahkota.core.domain.repository.GalleryRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.io.File
@@ -92,6 +93,8 @@ class GalleryRepositoryImpl(
             )
         )
     )
+
+    override fun getAllPhotos(): Flow<List<VisitorPhoto>> = photos.asStateFlow()
 
     override fun getPhotosForPlace(placeId: String): Flow<List<VisitorPhoto>> =
         photos.map { list -> list.filter { it.placeId == placeId } }

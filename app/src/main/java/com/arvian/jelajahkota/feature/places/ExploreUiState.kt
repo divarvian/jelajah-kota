@@ -22,6 +22,7 @@ data class ExploreUiState(
     val availableCities: List<String> = listOf("Semua"),
     val availableCategories: List<String> = listOf("Semua"),
     val allPlaces: List<Place> = emptyList(),
+    val isAdmin: Boolean = false,
     val userLocation: UserCoordinates? = null,
     val isLocationEnabled: Boolean = false,
     val isLoading: Boolean = false,

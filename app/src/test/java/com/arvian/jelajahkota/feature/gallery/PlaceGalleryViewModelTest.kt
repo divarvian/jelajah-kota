@@ -99,4 +99,41 @@ class PlaceGalleryViewModelTest {
         advanceUntilIdle()
         assertEquals(initialCount, viewModel.uiState.value.photos.size)
     }
+
+    @Test
+    fun `global community gallery supports mine-only filter place filter and requires placeId on upload`() = runTest {
+        val globalVm = PlaceGalleryViewModel(
+            galleryRepository = galleryRepo,
+            placesRepository = PlacesRepositoryImpl(),
+            authRepository = AuthRepositoryImpl(sessionStore),
+            placeId = ""
+        )
+        advanceUntilIdle()
+        assertTrue(globalVm.uiState.value.isGlobalMode)
+        val totalSeeded = globalVm.uiState.value.displayedPhotos.size
+        assertTrue(totalSeeded >= 2)
+        assertTrue(globalVm.uiState.value.displayedPhotos.all { it.placeName.isNotBlank() })
+
+        // Uploading without selecting a place in global mode is rejected clearly
+        val validJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10)
+        globalVm.uploadPhoto(validJpeg, "image/jpeg", "Tanpa tempat")
+        advanceUntilIdle()
+        assertNotNull(globalVm.uiState.value.uploadErrorMessage)
+
+        // Uploading with explicit placeId succeeds and shows in Foto Saya
+        globalVm.uploadPhoto(validJpeg, "image/jpeg", "Sore di Kayutangan", targetPlaceId = "place_kayutangan")
+        advanceUntilIdle()
+        assertTrue(globalVm.uiState.value.uploadSuccess)
+        assertEquals(totalSeeded + 1, globalVm.uiState.value.displayedPhotos.size)
+
+        globalVm.setShowMineOnly(true)
+        assertEquals(1, globalVm.uiState.value.displayedPhotos.size)
+        assertEquals("place_kayutangan", globalVm.uiState.value.displayedPhotos.first().placeId)
+
+        globalVm.selectPlaceFilter("place_bromo")
+        assertEquals(0, globalVm.uiState.value.displayedPhotos.size)
+
+        globalVm.setShowMineOnly(false)
+        assertTrue(globalVm.uiState.value.displayedPhotos.all { it.placeId == "place_bromo" })
+    }
 }

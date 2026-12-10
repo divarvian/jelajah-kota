@@ -7,6 +7,7 @@ import com.arvian.jelajahkota.core.common.location.LocationProvider
 import com.arvian.jelajahkota.core.common.location.NoOpLocationProvider
 import com.arvian.jelajahkota.core.common.location.UserCoordinates
 import com.arvian.jelajahkota.core.domain.model.Place
+import com.arvian.jelajahkota.core.domain.repository.AuthRepository
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.repository.UserPreferencesRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +25,8 @@ class ExploreViewModel(
     initialCity: String? = null,
     initialCategory: String? = null,
     private val locationProvider: LocationProvider = NoOpLocationProvider(),
-    private val preferencesRepository: UserPreferencesRepository? = null
+    private val preferencesRepository: UserPreferencesRepository? = null,
+    private val authRepository: AuthRepository? = null
 ) : ViewModel() {
 
     private val cachedPlaces = placesRepository.getCachedPlaces()
@@ -41,6 +43,7 @@ class ExploreViewModel(
             selectedCity = initialCity?.takeIf { it.isNotBlank() && it != "Semua" },
             selectedCategory = initialCategory?.takeIf { it.isNotBlank() && it != "Semua" },
             allPlaces = cachedPlaces,
+            isAdmin = authRepository?.currentUserSnapshot()?.isAdmin == true,
             availableCities = buildCityOptions(cachedCities.map { it.name }, cachedPlaces),
             availableCategories = buildCategoryOptions(cachedCategories.map { it.name }, cachedPlaces),
             userLocation = if (initialLocationEnabled) locationProvider.userLocation.value else null,
@@ -61,6 +64,8 @@ class ExploreViewModel(
             }
             val locationEnabledFlow = preferencesRepository?.observeAppSettings()?.map { it.locationEnabled }
                 ?: flowOf(false)
+            val isAdminFlow = authRepository?.getCurrentUser()?.map { it?.isAdmin == true }
+                ?: flowOf(false)
 
             combine(
                 combine(
@@ -71,22 +76,27 @@ class ExploreViewModel(
                 combine(
                     locationProvider.userLocation,
                     locationEnabledFlow,
-                    placesRepository.hasCompletedInitialSync()
-                ) { coords, enabled, syncDone -> Triple(coords, enabled, syncDone) }
-            ) { (places, cities, categories), (coords, enabled, syncDone) ->
-                isLocationPreferenceEnabled = enabled
+                    placesRepository.hasCompletedInitialSync(),
+                    isAdminFlow
+                ) { coords, enabled, syncDone, isAdmin ->
+                    ExploreMetaSnapshot(coords, enabled, syncDone, isAdmin)
+                }
+            ) { (places, cities, categories), meta ->
+                isLocationPreferenceEnabled = meta.isLocationEnabled
                 ExploreSnapshot(
                     places = places,
                     cities = buildCityOptions(cities.map { it.name }, places),
                     categories = buildCategoryOptions(categories.map { it.name }, places),
-                    userLocation = if (enabled) coords else null,
-                    isLocationEnabled = enabled,
-                    isInitialSyncCompleted = syncDone
+                    userLocation = if (meta.isLocationEnabled) meta.userLocation else null,
+                    isLocationEnabled = meta.isLocationEnabled,
+                    isInitialSyncCompleted = meta.isInitialSyncCompleted,
+                    isAdmin = meta.isAdmin
                 )
             }.collect { snapshot ->
                 _uiState.update { current ->
                     current.copy(
                         allPlaces = snapshot.places,
+                        isAdmin = snapshot.isAdmin,
                         availableCities = snapshot.cities,
                         availableCategories = snapshot.categories,
                         userLocation = snapshot.userLocation,
@@ -252,13 +262,21 @@ class ExploreViewModel(
         return listOf("Semua") + ordered.filter { it.isNotBlank() }.distinct()
     }
 
+    private data class ExploreMetaSnapshot(
+        val userLocation: UserCoordinates?,
+        val isLocationEnabled: Boolean,
+        val isInitialSyncCompleted: Boolean,
+        val isAdmin: Boolean
+    )
+
     private data class ExploreSnapshot(
         val places: List<Place>,
         val cities: List<String>,
         val categories: List<String>,
         val userLocation: UserCoordinates?,
         val isLocationEnabled: Boolean,
-        val isInitialSyncCompleted: Boolean
+        val isInitialSyncCompleted: Boolean,
+        val isAdmin: Boolean
     )
 
     class Factory(
@@ -267,7 +285,8 @@ class ExploreViewModel(
         private val initialCity: String? = null,
         private val initialCategory: String? = null,
         private val locationProvider: LocationProvider = NoOpLocationProvider(),
-        private val preferencesRepository: UserPreferencesRepository? = null
+        private val preferencesRepository: UserPreferencesRepository? = null,
+        private val authRepository: AuthRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -278,7 +297,8 @@ class ExploreViewModel(
                     initialCity = initialCity,
                     initialCategory = initialCategory,
                     locationProvider = locationProvider,
-                    preferencesRepository = preferencesRepository
+                    preferencesRepository = preferencesRepository,
+                    authRepository = authRepository
                 ) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

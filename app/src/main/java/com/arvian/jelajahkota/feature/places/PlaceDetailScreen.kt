@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,9 +31,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.CalendarToday
@@ -40,9 +45,14 @@ import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.Directions
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -100,6 +110,8 @@ fun PlaceDetailRoute(
     modifier: Modifier = Modifier,
     onNavigateToReviews: (String) -> Unit = {},
     onNavigateToGallery: ((String) -> Unit)? = null,
+    onNavigateToEditPlace: ((String) -> Unit)? = null,
+    onPlaceDeleted: () -> Unit = onNavigateBack,
     onNavigateToSignIn: () -> Unit = {},
     pendingPostAuthAction: PendingPostAuthAction? = null,
     onSetPendingPostAuthAction: (PendingPostAuthAction?) -> Unit = {},
@@ -128,6 +140,14 @@ fun PlaceDetailRoute(
         val msg = uiState.statusMessage ?: return@LaunchedEffect
         viewModel.consumeStatusMessage()
         onShowMessage(msg)
+    }
+
+    LaunchedEffect(uiState.deletedSuccess) {
+        if (uiState.deletedSuccess) {
+            viewModel.consumeDeletedSuccess()
+            onShowMessage("Destinasi berhasil dihapus dari katalog.")
+            onPlaceDeleted()
+        }
     }
 
     // Resume interrupted Guest action automatically once authenticated.
@@ -218,6 +238,13 @@ fun PlaceDetailRoute(
         onNavigateToGallery = onNavigateToGallery?.let { nav ->
             { uiState.place?.id?.let(nav) }
         },
+        onEditPlaceClick = onNavigateToEditPlace?.let { nav ->
+            { uiState.place?.id?.let(nav) }
+        },
+        onTogglePublishedClick = viewModel::togglePublished,
+        onConfirmDeletePlace = viewModel::deletePlace,
+        onConfirmUnpublishFallback = viewModel::unpublishAfterRestrict,
+        onDismissArchiveFallback = viewModel::dismissArchiveFallbackDialog,
         modifier = modifier
     )
 
@@ -239,7 +266,7 @@ fun PlaceDetailRoute(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlaceDetailScreen(
     uiState: PlaceDetailUiState,
@@ -252,13 +279,20 @@ fun PlaceDetailScreen(
     onRefresh: () -> Unit = {},
     onOpenMapsClick: () -> Unit = {},
     onNavigateToReviews: () -> Unit = {},
-    onNavigateToGallery: (() -> Unit)? = null
+    onNavigateToGallery: (() -> Unit)? = null,
+    onEditPlaceClick: (() -> Unit)? = null,
+    onTogglePublishedClick: () -> Unit = {},
+    onConfirmDeletePlace: () -> Unit = {},
+    onConfirmUnpublishFallback: () -> Unit = {},
+    onDismissArchiveFallback: () -> Unit = {}
 ) {
     val place = uiState.place
     val colorScheme = MaterialTheme.colorScheme
     val starColor = starAccentColor()
     var lightboxStartIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var isDescriptionOverflowing by remember(place?.id, place?.description) { mutableStateOf(false) }
+    var showAdminMenu by remember { mutableStateOf(false) }
+    var showDeletePlaceDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -307,6 +341,98 @@ fun PlaceDetailScreen(
                                 tint = colorScheme.onSurface,
                                 modifier = Modifier.size(18.dp)
                             )
+                        }
+                    }
+
+                    if (uiState.isAdmin && onEditPlaceClick != null) {
+                        Box {
+                            IconButton(
+                                onClick = { showAdminMenu = true },
+                                enabled = !uiState.isAdminActionBusy,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (uiState.isAdminActionBusy) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = colorScheme.primary
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.MoreVert,
+                                            contentDescription = "Kelola destinasi",
+                                            tint = colorScheme.onSurface,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showAdminMenu,
+                                onDismissRequest = { showAdminMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Edit Tempat", fontFamily = Lato) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showAdminMenu = false
+                                        onEditPlaceClick()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (place.isPublished) "Nonaktifkan Publikasi" else "Publikasikan",
+                                            fontFamily = Lato
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (place.isPublished) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showAdminMenu = false
+                                        onTogglePublishedClick()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Hapus Tempat",
+                                            fontFamily = Lato,
+                                            color = colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = null,
+                                            tint = colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showAdminMenu = false
+                                        showDeletePlaceDialog = true
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -437,21 +563,51 @@ fun PlaceDetailScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = colorScheme.primaryContainer
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = place.category,
-                            fontFamily = Lato,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = place.category,
+                                fontFamily = Lato,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (!place.isPublished) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = colorScheme.errorContainer
+                            ) {
+                                Text(
+                                    text = "Draft",
+                                    fontFamily = Lato,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    val areaLabel = remember(place.district, place.city) {
+                        listOf(place.district.trim(), place.city.trim())
+                            .filter { it.isNotBlank() }
+                            .joinToString(", ")
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.LocationOn,
                             contentDescription = null,
@@ -460,11 +616,13 @@ fun PlaceDetailScreen(
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = place.city,
+                            text = areaLabel,
                             fontFamily = Lato,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = colorScheme.onBackground
+                            color = colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -679,6 +837,39 @@ fun PlaceDetailScreen(
                             fontSize = 13.sp,
                             color = colorScheme.primary
                         )
+                    }
+                }
+
+                if (place.facilities.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = "Fasilitas",
+                        fontFamily = JosefinSans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        place.facilities.forEach { facility ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, colorScheme.outlineVariant)
+                            ) {
+                                Text(
+                                    text = facility,
+                                    fontFamily = Lato,
+                                    fontSize = 12.sp,
+                                    color = colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -959,6 +1150,79 @@ fun PlaceDetailScreen(
             items = lightboxItems,
             initialIndex = activeLightboxIndex,
             onDismiss = { lightboxStartIndex = null }
+        )
+    }
+
+    if (showDeletePlaceDialog && place != null) {
+        AlertDialog(
+            onDismissRequest = { showDeletePlaceDialog = false },
+            containerColor = colorScheme.surface,
+            title = {
+                Text(
+                    text = "Hapus Destinasi",
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Yakin ingin menghapus ${place.name} secara permanen?",
+                    fontFamily = Lato,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeletePlaceDialog = false
+                        onConfirmDeletePlace()
+                    }
+                ) {
+                    Text("Hapus", fontFamily = Lato, fontWeight = FontWeight.Bold, color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeletePlaceDialog = false }) {
+                    Text("Batal", fontFamily = Lato, color = colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
+    if (uiState.showArchiveFallbackDialog && place != null) {
+        AlertDialog(
+            onDismissRequest = onDismissArchiveFallback,
+            containerColor = colorScheme.surface,
+            title = {
+                Text(
+                    text = "Tidak Dapat Dihapus Permanen",
+                    fontFamily = JosefinSans,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "${place.name} masih memiliki ulasan, rencana kunjungan, atau foto pengunjung. Nonaktifkan publikasi agar disembunyikan dari pengguna tanpa menghapus data terkait.",
+                    fontFamily = Lato,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmUnpublishFallback) {
+                    Text(
+                        text = "Nonaktifkan Publikasi",
+                        fontFamily = Lato,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.primary
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissArchiveFallback) {
+                    Text("Tutup", fontFamily = Lato, color = colorScheme.onSurfaceVariant)
+                }
+            }
         )
     }
 }

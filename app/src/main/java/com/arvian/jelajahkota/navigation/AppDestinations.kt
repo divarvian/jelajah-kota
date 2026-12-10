@@ -49,6 +49,15 @@ data object MainShellDestination
 data class PlaceDetailDestination(val placeId: String)
 
 @Serializable
+data object ManagePlacesDestination
+
+@Serializable
+data class PlaceFormDestination(val placeId: String? = null)
+
+@Serializable
+data class VisitPlanDetailDestination(val planId: String)
+
+@Serializable
 data class DatePickerDestination(
     val placeId: String,
     val initialStartEpochDay: Long? = null,
@@ -78,6 +87,9 @@ data object MyReviewsDestination
 @Serializable
 data class PlaceGalleryDestination(val placeId: String)
 
+@Serializable
+data class CommunityGalleryDestination(val showMineOnly: Boolean = false)
+
 // ----------------------------------------------------
 // Settings & Profile Edit Destinations
 // ----------------------------------------------------
@@ -101,5 +113,6 @@ fun NavDestination?.snackbarBottomPadding(): Dp = when {
     hasRoute<PlaceDetailDestination>() -> 88.dp
     hasRoute<ReviewsDestination>() -> 88.dp
     hasRoute<PlaceGalleryDestination>() -> 88.dp
+    hasRoute<CommunityGalleryDestination>() -> 88.dp
     else -> 16.dp
 }

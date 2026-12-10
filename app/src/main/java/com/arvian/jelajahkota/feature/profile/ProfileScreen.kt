@@ -39,8 +39,10 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -118,6 +120,8 @@ fun ProfileRoute(
     onNavigateToFavorites: () -> Unit = {},
     onNavigateToPlans: () -> Unit = {},
     onNavigateToMyReviews: () -> Unit = {},
+    onNavigateToCommunityGallery: () -> Unit = {},
+    onNavigateToManagePlaces: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onShowSnackbar: (AppSnackbarRequest) -> Unit = { onShowMessage(it.message) },
     onSignedOut: () -> Unit = {}
@@ -164,6 +168,8 @@ fun ProfileRoute(
         onNavigateToFavorites = onNavigateToFavorites,
         onNavigateToPlans = onNavigateToPlans,
         onNavigateToMyReviews = onNavigateToMyReviews,
+        onNavigateToCommunityGallery = onNavigateToCommunityGallery,
+        onNavigateToManagePlaces = onNavigateToManagePlaces,
         onShowMessage = onShowMessage,
         onSignOutClick = viewModel::signOut,
         modifier = modifier
@@ -185,6 +191,8 @@ fun ProfileScreen(
     onNavigateToFavorites: () -> Unit = {},
     onNavigateToPlans: () -> Unit = {},
     onNavigateToMyReviews: () -> Unit = {},
+    onNavigateToCommunityGallery: () -> Unit = {},
+    onNavigateToManagePlaces: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onSignOutClick: () -> Unit = {}
 ) {
@@ -500,6 +508,38 @@ fun ProfileScreen(
                                 title = "Ulasan Saya",
                                 subtitle = "Kelola ulasan dan rating yang kamu tulis",
                                 onClick = onNavigateToMyReviews
+                            )
+                            HorizontalDivider(thickness = 0.5.dp, color = colorScheme.outlineVariant)
+                            ProfileMenuItem(
+                                icon = Icons.Default.PhotoLibrary,
+                                title = "Galeri Pengunjung",
+                                subtitle = "Lihat momen komunitas dan kelola fotomu",
+                                onClick = onNavigateToCommunityGallery
+                            )
+                        }
+                    }
+
+                    if (user.isAdmin) {
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Text(
+                            text = "Administrasi",
+                            fontFamily = JosefinSans,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = colorScheme.onBackground
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, colorScheme.outlineVariant)
+                        ) {
+                            ProfileMenuItem(
+                                icon = Icons.Rounded.AdminPanelSettings,
+                                title = "Kelola Katalog",
+                                subtitle = "Tambah, ubah, dan atur publikasi destinasi",
+                                onClick = onNavigateToManagePlaces
                             )
                         }
                     }

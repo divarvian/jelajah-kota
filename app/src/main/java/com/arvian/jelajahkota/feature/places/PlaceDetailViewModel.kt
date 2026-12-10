@@ -8,6 +8,7 @@ import com.arvian.jelajahkota.core.common.location.LocationProvider
 import com.arvian.jelajahkota.core.common.location.NoOpLocationProvider
 import com.arvian.jelajahkota.core.common.location.UserCoordinates
 import com.arvian.jelajahkota.core.domain.model.Place
+import com.arvian.jelajahkota.core.domain.model.PlaceHasRelationsException
 import com.arvian.jelajahkota.core.domain.model.Review
 import com.arvian.jelajahkota.core.domain.model.ReviewMetrics
 import com.arvian.jelajahkota.core.domain.model.User
@@ -40,6 +41,10 @@ data class PlaceDetailUiState(
     val place: Place? = null,
     val isFavorite: Boolean = false,
     val isLoggedIn: Boolean = false,
+    val isAdmin: Boolean = false,
+    val isAdminActionBusy: Boolean = false,
+    val deletedSuccess: Boolean = false,
+    val showArchiveFallbackDialog: Boolean = false,
     val hasUserReview: Boolean = false,
     val latestReview: Review? = null,
     val reviewsCount: Int = 0,
@@ -102,12 +107,14 @@ class PlaceDetailViewModel(
 
     private val initialPlace = placesRepository.getCachedPlaceById(placeId)
     private val initialLocationEnabled = preferencesRepository?.cachedAppSettings()?.locationEnabled ?: false
-    private val initialLoggedIn = authRepository?.currentUserSnapshot() != null
+    private val initialUser = authRepository?.currentUserSnapshot()
+    private val initialLoggedIn = initialUser != null
 
     private val _uiState = MutableStateFlow(
         PlaceDetailUiState(
             place = initialPlace,
             isLoggedIn = initialLoggedIn,
+            isAdmin = initialUser?.isAdmin == true,
             reviewsCount = initialPlace?.reviewCount ?: 0,
             effectiveRating = initialPlace?.rating ?: 0.0,
             userLocation = if (initialLocationEnabled) locationProvider.userLocation.value else null,
@@ -210,6 +217,7 @@ class PlaceDetailViewModel(
                 place = snapshot.place,
                 isFavorite = snapshot.isFavorite,
                 isLoggedIn = snapshot.isLoggedIn,
+                isAdmin = snapshot.currentUser?.isAdmin == true,
                 hasUserReview = hasOwnReview,
                 latestReview = snapshot.reviews.firstOrNull(),
                 reviewsCount = liveCount,
@@ -269,6 +277,77 @@ class PlaceDetailViewModel(
                 }
             )
         }
+    }
+
+    fun togglePublished() {
+        val currentPlace = _uiState.value.place ?: return
+        if (!_uiState.value.isAdmin || _uiState.value.isAdminActionBusy) return
+        val nextPublished = !currentPlace.isPublished
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isAdminActionBusy = true, showArchiveFallbackDialog = false, errorMessage = null)
+            }
+            placesRepository.setPlacePublished(currentPlace.id, nextPublished).fold(
+                onSuccess = {
+                    val msg = if (nextPublished) {
+                        "${currentPlace.name} kembali dipublikasikan."
+                    } else {
+                        "${currentPlace.name} disimpan sebagai draft."
+                    }
+                    _uiState.update { it.copy(isAdminActionBusy = false, statusMessage = msg) }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isAdminActionBusy = false,
+                            errorMessage = error.message ?: "Gagal memperbarui status publikasi."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun deletePlace() {
+        val currentPlace = _uiState.value.place ?: return
+        if (!_uiState.value.isAdmin || _uiState.value.isAdminActionBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAdminActionBusy = true, errorMessage = null) }
+            placesRepository.deletePlace(currentPlace.id).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isAdminActionBusy = false, deletedSuccess = true) }
+                },
+                onFailure = { error ->
+                    if (error is PlaceHasRelationsException) {
+                        _uiState.update { it.copy(isAdminActionBusy = false, showArchiveFallbackDialog = true) }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isAdminActionBusy = false,
+                                errorMessage = error.message ?: "Gagal menghapus destinasi."
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun unpublishAfterRestrict() {
+        val currentPlace = _uiState.value.place ?: return
+        if (!currentPlace.isPublished) {
+            _uiState.update { it.copy(showArchiveFallbackDialog = false) }
+            return
+        }
+        togglePublished()
+    }
+
+    fun dismissArchiveFallbackDialog() {
+        _uiState.update { it.copy(showArchiveFallbackDialog = false) }
+    }
+
+    fun consumeDeletedSuccess() {
+        _uiState.update { it.copy(deletedSuccess = false) }
     }
 
     fun consumeStatusMessage() {

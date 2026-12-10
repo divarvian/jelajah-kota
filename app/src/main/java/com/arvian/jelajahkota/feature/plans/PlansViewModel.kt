@@ -22,8 +22,9 @@ import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 
 enum class PlanFilterTab(val label: String) {
-    UPCOMING("Mendatang"),
-    COMPLETED("Selesai")
+    PLANNED("Direncanakan"),
+    VISITED("Dikunjungi"),
+    CANCELLED("Dibatalkan")
 }
 
 @Immutable
@@ -31,7 +32,7 @@ data class PlansUiState(
     val selectedPlace: Place? = null,
     val availablePlaces: List<Place> = emptyList(),
     val savedPlans: List<VisitPlan> = emptyList(),
-    val selectedFilter: PlanFilterTab = PlanFilterTab.UPCOMING,
+    val selectedFilter: PlanFilterTab = PlanFilterTab.PLANNED,
     val isLoggedIn: Boolean = true,
     val minSelectableDate: LocalDate = LocalDate.now(),
     val displayedMonth: YearMonth = YearMonth.now(),
@@ -48,18 +49,23 @@ data class PlansUiState(
     val actionMessage: String? = null,
     val errorMessage: String? = null
 ) {
-    val upcomingPlans: List<VisitPlan>
-        get() = savedPlans.filter { it.statusOn(minSelectableDate) != VisitPlanStatus.COMPLETED }
+    val plannedPlans: List<VisitPlan>
+        get() = savedPlans.filter { it.status == VisitPlanStatus.PLANNED }
             .sortedBy { it.startEpochDay }
 
-    val completedPlans: List<VisitPlan>
-        get() = savedPlans.filter { it.statusOn(minSelectableDate) == VisitPlanStatus.COMPLETED }
+    val visitedPlans: List<VisitPlan>
+        get() = savedPlans.filter { it.status == VisitPlanStatus.VISITED }
             .sortedByDescending { it.endEpochDay }
+
+    val cancelledPlans: List<VisitPlan>
+        get() = savedPlans.filter { it.status == VisitPlanStatus.CANCELLED }
+            .sortedByDescending { it.createdAt }
 
     val filteredPlans: List<VisitPlan>
         get() = when (selectedFilter) {
-            PlanFilterTab.UPCOMING -> upcomingPlans
-            PlanFilterTab.COMPLETED -> completedPlans
+            PlanFilterTab.PLANNED -> plannedPlans
+            PlanFilterTab.VISITED -> visitedPlans
+            PlanFilterTab.CANCELLED -> cancelledPlans
         }
 
     val durationDays: Int
@@ -323,6 +329,32 @@ class PlansViewModel(
                             isSaving = false,
                             dialogErrorMessage = message,
                             errorMessage = message
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun updatePlanStatus(planId: String, status: VisitPlanStatus) {
+        if (_uiState.value.isSaving) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+            val result = plansRepository.updatePlanStatus(planId, status)
+            result.fold(
+                onSuccess = {
+                    val label = when (status) {
+                        VisitPlanStatus.PLANNED -> "Rencana diaktifkan kembali ke Direncanakan."
+                        VisitPlanStatus.VISITED -> "Rencana ditandai sudah dikunjungi."
+                        VisitPlanStatus.CANCELLED -> "Rencana kunjungan dibatalkan."
+                    }
+                    _uiState.update { it.copy(isSaving = false, actionMessage = label) }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = error.message ?: "Gagal memperbarui status rencana."
                         )
                     }
                 }

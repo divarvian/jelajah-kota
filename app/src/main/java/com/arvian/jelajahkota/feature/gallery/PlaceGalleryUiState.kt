@@ -1,6 +1,7 @@
 package com.arvian.jelajahkota.feature.gallery
 
 import androidx.compose.runtime.Immutable
+import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.model.VisitorPhoto
 
@@ -9,6 +10,9 @@ data class PlaceGalleryUiState(
     val placeId: String = "",
     val placeName: String = "",
     val photos: List<VisitorPhoto> = emptyList(),
+    val availablePlaces: List<Place> = emptyList(),
+    val showMineOnly: Boolean = false,
+    val selectedPlaceFilterId: String? = null,
     val currentUser: User? = null,
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
@@ -25,5 +29,20 @@ data class PlaceGalleryUiState(
     val errorMessage: String? = null,
     val actionMessage: String? = null
 ) {
+    val isGlobalMode: Boolean get() = placeId.isBlank()
     val isLoggedIn: Boolean get() = currentUser != null
+
+    val placeNameLookup: Map<String, String>
+        get() = availablePlaces.associate { it.id to it.name }
+
+    val displayedPhotos: List<VisitorPhoto>
+        get() {
+            if (!isGlobalMode) return photos
+            val uid = currentUser?.id
+            return photos.filter { photo ->
+                val matchesOwner = !showMineOnly || (uid != null && photo.userId == uid)
+                val matchesPlace = selectedPlaceFilterId.isNullOrBlank() || photo.placeId == selectedPlaceFilterId
+                matchesOwner && matchesPlace
+            }
+        }
 }

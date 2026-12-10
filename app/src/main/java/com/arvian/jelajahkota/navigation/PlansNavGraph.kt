@@ -10,6 +10,7 @@ import com.arvian.jelajahkota.di.AppContainer
 import com.arvian.jelajahkota.feature.plans.DatePickerRoute
 import com.arvian.jelajahkota.feature.plans.PlanConfirmationRoute
 import com.arvian.jelajahkota.feature.plans.PlansViewModel
+import com.arvian.jelajahkota.feature.plans.VisitPlanDetailRoute
 
 private const val KEY_DRAFT_VISITORS = "plan_draft_visitors"
 private const val KEY_DRAFT_NOTES = "plan_draft_notes"
@@ -83,6 +84,26 @@ internal fun NavGraphBuilder.plansNavGraph(
                     tab = JelajahKotaTab.JADWALKAN
                 )
             }
+        )
+    }
+
+    composable<VisitPlanDetailDestination> { backStackEntry ->
+        val destination: VisitPlanDetailDestination = backStackEntry.toRoute()
+        val plansViewModel: PlansViewModel = viewModel(
+            factory = PlansViewModel.Factory(
+                plansRepository = container.plansRepository,
+                placesRepository = container.placesRepository,
+                authRepository = container.authRepository
+            )
+        )
+        VisitPlanDetailRoute(
+            planId = destination.planId,
+            viewModel = plansViewModel,
+            onNavigateBack = { navController.safePopBackStack() },
+            onNavigateToPlaceDetail = { placeId ->
+                navController.safeNavigate(PlaceDetailDestination(placeId = placeId))
+            },
+            onShowMessage = showMessage
         )
     }
 }

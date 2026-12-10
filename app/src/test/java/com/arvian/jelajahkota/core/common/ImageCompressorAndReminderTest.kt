@@ -84,20 +84,29 @@ class ImageCompressorAndReminderTest {
 
         val upcoming = base.copy(
             startEpochDay = today.plusDays(2).toEpochDay(),
-            endEpochDay = today.plusDays(3).toEpochDay()
+            endEpochDay = today.plusDays(3).toEpochDay(),
+            status = VisitPlanStatus.PLANNED
         )
         val ongoing = base.copy(
             startEpochDay = today.minusDays(1).toEpochDay(),
-            endEpochDay = today.plusDays(1).toEpochDay()
+            endEpochDay = today.plusDays(1).toEpochDay(),
+            status = VisitPlanStatus.PLANNED
         )
-        val completed = base.copy(
+        val pastDue = base.copy(
             startEpochDay = today.minusDays(5).toEpochDay(),
-            endEpochDay = today.minusDays(2).toEpochDay()
+            endEpochDay = today.minusDays(2).toEpochDay(),
+            status = VisitPlanStatus.PLANNED
         )
+        val visited = pastDue.copy(status = VisitPlanStatus.VISITED)
 
-        assertEquals(VisitPlanStatus.UPCOMING, upcoming.statusOn(today))
         assertEquals(2L, upcoming.daysUntilStart(today))
-        assertEquals(VisitPlanStatus.ONGOING, ongoing.statusOn(today))
-        assertEquals(VisitPlanStatus.COMPLETED, completed.statusOn(today))
+        assertEquals(false, upcoming.isOngoingOn(today))
+        assertEquals(false, upcoming.isPastDueOn(today))
+        assertEquals(true, ongoing.isOngoingOn(today))
+        assertEquals(true, pastDue.isPastDueOn(today))
+        assertEquals(false, visited.isPastDueOn(today))
+        assertEquals(VisitPlanStatus.CANCELLED, VisitPlanStatus.fromCode("cancelled"))
+        assertEquals(VisitPlanStatus.VISITED, VisitPlanStatus.fromCode("visited"))
+        assertEquals(VisitPlanStatus.PLANNED, VisitPlanStatus.fromCode("unknown"))
     }
 }

@@ -18,10 +18,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Full 3NF Supabase [GalleryRepository]:
@@ -35,9 +37,75 @@ class SupabaseGalleryRepositoryImpl(
     private val authRepository: SupabaseAuthRepositoryImpl
 ) : GalleryRepository {
 
+    private val allPhotos = MutableStateFlow<List<VisitorPhoto>>(emptyList())
+    private val hasMoreAll = MutableStateFlow(true)
+    private val loadedAll = MutableStateFlow(false)
     private val photosByPlace = MutableStateFlow<Map<String, List<VisitorPhoto>>>(emptyMap())
     private val hasMoreByPlace = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val loadedPlaces = MutableStateFlow<Set<String>>(emptySet())
+    private val lastPartialDeleteWarning = AtomicReference<String?>(null)
+
+    override fun getAllPhotos(): Flow<List<VisitorPhoto>> = allPhotos.asStateFlow()
+
+    override fun hasMoreAllPhotos(): Flow<Boolean> = hasMoreAll.asStateFlow()
+
+    override fun hasLoadedAllPhotos(): Flow<Boolean> = loadedAll.asStateFlow()
+
+    override suspend fun refreshAllPhotos(): Result<Unit> {
+        return try {
+            val rows = client.from("visitor_photos")
+                .select(columns = PHOTO_SELECT_COLUMNS) {
+                    order("created_at", Order.DESCENDING)
+                    range(0L, PAGE_SIZE.toLong()) // +1 sentinel
+                }
+                .decodeList<VisitorPhotoDto>()
+            val hasMore = rows.size > PAGE_SIZE
+            val items = rows.take(PAGE_SIZE).map { it.toDomain() }
+            allPhotos.value = items
+            hasMoreAll.value = hasMore
+            loadedAll.value = true
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            loadedAll.value = true
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat galeri foto pengunjung.")
+                )
+            )
+        }
+    }
+
+    override suspend fun loadMoreAllPhotos(): Result<Unit> {
+        val existing = allPhotos.value
+        if (!hasMoreAll.value) return Result.success(Unit)
+        return try {
+            val from = existing.size.toLong()
+            val to = from + PAGE_SIZE.toLong()
+            val rows = client.from("visitor_photos")
+                .select(columns = PHOTO_SELECT_COLUMNS) {
+                    order("created_at", Order.DESCENDING)
+                    range(from, to)
+                }
+                .decodeList<VisitorPhotoDto>()
+            val hasMore = rows.size > PAGE_SIZE
+            allPhotos.value = (existing + rows.take(PAGE_SIZE).map { it.toDomain() }).distinctBy { it.id }
+            hasMoreAll.value = hasMore
+            loadedAll.value = true
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memuat foto lainnya.")
+                )
+            )
+        }
+    }
+
+    override fun consumePartialDeleteWarning(): String? = lastPartialDeleteWarning.getAndSet(null)
 
     override fun getPhotosForPlace(placeId: String): Flow<List<VisitorPhoto>> =
         photosByPlace.map { it[placeId].orEmpty() }
@@ -109,6 +177,7 @@ class SupabaseGalleryRepositoryImpl(
 
     override suspend fun purgeCachedUserPhotos(userId: String) {
         if (userId.isBlank()) return
+        allPhotos.update { list -> list.filterNot { it.userId == userId } }
         photosByPlace.update { current ->
             current.mapValues { (_, list) -> list.filterNot { it.userId == userId } }
         }
@@ -118,6 +187,15 @@ class SupabaseGalleryRepositoryImpl(
         if (userId.isBlank()) return
         val cleanName = fullName.ifBlank { "Penjelajah" }
         val cleanAvatar = avatarUrl?.takeIf { it.isNotBlank() }
+        allPhotos.update { list ->
+            list.map { photo ->
+                if (photo.userId == userId) {
+                    photo.copy(uploaderName = cleanName, uploaderAvatarUrl = cleanAvatar)
+                } else {
+                    photo
+                }
+            }
+        }
         photosByPlace.update { current ->
             current.mapValues { (_, list) ->
                 list.map { photo ->
@@ -183,6 +261,9 @@ class SupabaseGalleryRepositoryImpl(
                     }
                 }
 
+            allPhotos.update { current ->
+                listOf(saved) + current.filterNot { it.id == saved.id }
+            }
             photosByPlace.update { current ->
                 val updatedList = listOf(saved) + current[placeId].orEmpty().filterNot { it.id == saved.id }
                 current + (placeId to updatedList)
@@ -228,6 +309,9 @@ class SupabaseGalleryRepositoryImpl(
                 .decodeSingle<VisitorPhotoDto>()
                 .toDomain()
 
+            allPhotos.update { list ->
+                list.map { existing -> if (existing.id == photoId) saved else existing }
+            }
             photosByPlace.update { current ->
                 current.mapValues { (_, list) ->
                     list.map { existing ->
@@ -260,11 +344,20 @@ class SupabaseGalleryRepositoryImpl(
                     eq("user_id", userId)
                 }
             }
+            lastPartialDeleteWarning.set(null)
             if (photo.storagePath.isNotBlank()) {
-                runCatching {
+                val storageResult = runCatching {
                     client.storage.from(GALLERY_BUCKET).delete(photo.storagePath)
                 }
+                if (storageResult.isFailure) {
+                    val cause = storageResult.exceptionOrNull()
+                    if (cause is CancellationException) throw cause
+                    lastPartialDeleteWarning.set(
+                        "Foto dihapus dari galeri, tetapi berkas lama di penyimpanan gagal dibersihkan."
+                    )
+                }
             }
+            allPhotos.update { list -> list.filterNot { it.id == photo.id } }
             photosByPlace.update { current ->
                 val updated = current[photo.placeId].orEmpty().filterNot { it.id == photo.id }
                 current + (photo.placeId to updated)
@@ -285,7 +378,7 @@ class SupabaseGalleryRepositoryImpl(
 
         internal val PHOTO_SELECT_COLUMNS = Columns.raw(
             "id, place_id, user_id, storage_path, image_url, caption, mime_type, file_size_bytes, " +
-                "created_at, updated_at, author:public_profiles(full_name, avatar_url)"
+                "created_at, updated_at, author:public_profiles(full_name, avatar_url), place:places(name)"
         )
     }
 }

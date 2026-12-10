@@ -6,8 +6,10 @@ import com.arvian.jelajahkota.core.data.supabase.SupabaseErrorMapper
 import com.arvian.jelajahkota.core.data.supabase.dto.SupabaseMappers.toDomain
 import com.arvian.jelajahkota.core.data.supabase.dto.VisitPlanDto
 import com.arvian.jelajahkota.core.data.supabase.dto.VisitPlanInsertDto
+import com.arvian.jelajahkota.core.data.supabase.dto.VisitPlanStatusUpdateDto
 import com.arvian.jelajahkota.core.data.supabase.dto.VisitPlanUpdateDto
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
+import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
 import com.arvian.jelajahkota.core.domain.repository.PlansRepository
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
@@ -102,7 +104,8 @@ class SupabasePlansRepositoryImpl(
             startDate = startDate.toString(),
             endDate = validEnd.toString(),
             visitorCount = plan.visitorCount.coerceIn(VisitPlan.MIN_VISITORS, VisitPlan.MAX_VISITORS),
-            notes = plan.notes.trim().take(VisitPlan.MAX_NOTES_LENGTH)
+            notes = plan.notes.trim().take(VisitPlan.MAX_NOTES_LENGTH),
+            status = plan.status.code
         )
 
         return try {
@@ -190,6 +193,41 @@ class SupabasePlansRepositoryImpl(
         }
     }
 
+    override suspend fun updatePlanStatus(planId: String, status: VisitPlanStatus): Result<VisitPlan> {
+        val userId = authRepository.currentUserIdOrNull()
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        val existingPlan = plans.value.firstOrNull { it.id == planId }
+        return try {
+            val saved = client.from("visit_plans")
+                .update(VisitPlanStatusUpdateDto(status = status.code)) {
+                    select(columns = PLAN_SELECT_COLUMNS)
+                    filter {
+                        eq("id", planId)
+                        eq("user_id", userId)
+                    }
+                }
+                .decodeSingle<VisitPlanDto>()
+                .toDomain(
+                    fallbackPlaceName = existingPlan?.placeName ?: "Destinasi Wisata",
+                    fallbackPlaceLocation = existingPlan?.placeLocation.orEmpty(),
+                    fallbackImageUrl = existingPlan?.imageUrl
+                )
+            plans.update { current ->
+                current.map { if (it.id == planId) saved else it }
+                    .sortedBy { it.startEpochDay }
+            }
+            Result.success(saved)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    SupabaseErrorMapper.toUserMessage(e, "Gagal memperbarui status rencana kunjungan.")
+                )
+            )
+        }
+    }
+
     override suspend fun deletePlan(planId: String): Result<Unit> {
         val userId = authRepository.currentUserIdOrNull()
             ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
@@ -215,7 +253,7 @@ class SupabasePlansRepositoryImpl(
 
     companion object {
         internal val PLAN_SELECT_COLUMNS = Columns.raw(
-            "id, user_id, place_id, start_date, end_date, visitor_count, notes, created_at, " +
+            "id, user_id, place_id, start_date, end_date, visitor_count, notes, status, created_at, " +
                 "place:places(name, location, image_url)"
         )
     }

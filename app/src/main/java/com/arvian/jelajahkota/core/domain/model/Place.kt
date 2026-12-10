@@ -12,6 +12,7 @@ data class Place(
     val id: String,
     val name: String,
     val location: String,
+    val district: String = "",
     val city: String = "Kota Malang",
     val rating: Double,
     val reviewCount: Int = 0,
@@ -20,6 +21,7 @@ data class Place(
     val galleryImageResIds: List<Int> = emptyList(),
     val galleryImageUrls: List<String> = emptyList(),
     val description: String = "",
+    val facilities: List<String> = emptyList(),
     val duration: String = "1-2 Jam",
     val minDurationMinutes: Int? = null,
     val maxDurationMinutes: Int? = null,
@@ -30,7 +32,10 @@ data class Place(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val isPopular: Boolean = false,
-    val category: String = ""
+    val isPublished: Boolean = true,
+    val category: String = "",
+    val cityId: String = "",
+    val categoryId: String = ""
 ) {
     val hasCoordinates: Boolean
         get() = latitude != null && longitude != null

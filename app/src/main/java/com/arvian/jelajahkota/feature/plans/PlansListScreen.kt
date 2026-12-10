@@ -113,6 +113,7 @@ fun PlansListRoute(
     onNavigateToPlaceDetail: (String) -> Unit,
     onNavigateToExplore: () -> Unit,
     modifier: Modifier = Modifier,
+    onNavigateToPlanDetail: (String) -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
     reselectEvents: Flow<JelajahKotaTab> = emptyFlow(),
     onNavigateToSchedulePlace: (String) -> Unit = onNavigateToPlaceDetail,
@@ -166,6 +167,7 @@ fun PlansListRoute(
         uiState = uiState,
         listState = listState,
         onPlaceClick = onNavigateToPlaceDetail,
+        onPlanDetailClick = onNavigateToPlanDetail,
         onSchedulePlaceClick = onNavigateToSchedulePlace,
         onSelectFilter = viewModel::selectFilter,
         onRefresh = viewModel::refresh,
@@ -189,6 +191,7 @@ fun PlansListScreen(
     onDeletePlan: (String) -> Unit,
     onExploreClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onPlanDetailClick: ((String) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     bottomContentPadding: Dp = 0.dp,
     onSchedulePlaceClick: (String) -> Unit = onPlaceClick,
@@ -227,7 +230,7 @@ fun PlansListScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             val plansSubtitle = when {
                 !uiState.isLoggedIn || uiState.savedPlans.isEmpty() -> null
-                uiState.upcomingPlans.isNotEmpty() -> "${uiState.upcomingPlans.size} jadwal aktif"
+                uiState.plannedPlans.isNotEmpty() -> "${uiState.plannedPlans.size} jadwal direncanakan"
                 else -> "${uiState.savedPlans.size} jadwal tersimpan"
             }
 
@@ -303,14 +306,14 @@ fun PlansListScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterChip(
-                            selected = uiState.selectedFilter == PlanFilterTab.UPCOMING,
-                            onClick = { onSelectFilter(PlanFilterTab.UPCOMING) },
+                            selected = uiState.selectedFilter == PlanFilterTab.PLANNED,
+                            onClick = { onSelectFilter(PlanFilterTab.PLANNED) },
                             label = {
                                 Text(
-                                    text = "Mendatang (${uiState.upcomingPlans.size})",
+                                    text = "Direncanakan (${uiState.plannedPlans.size})",
                                     fontFamily = Lato,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -318,11 +321,23 @@ fun PlansListScreen(
                             }
                         )
                         FilterChip(
-                            selected = uiState.selectedFilter == PlanFilterTab.COMPLETED,
-                            onClick = { onSelectFilter(PlanFilterTab.COMPLETED) },
+                            selected = uiState.selectedFilter == PlanFilterTab.VISITED,
+                            onClick = { onSelectFilter(PlanFilterTab.VISITED) },
                             label = {
                                 Text(
-                                    text = "Selesai (${uiState.completedPlans.size})",
+                                    text = "Dikunjungi (${uiState.visitedPlans.size})",
+                                    fontFamily = Lato,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = uiState.selectedFilter == PlanFilterTab.CANCELLED,
+                            onClick = { onSelectFilter(PlanFilterTab.CANCELLED) },
+                            label = {
+                                Text(
+                                    text = "Dibatalkan (${uiState.cancelledPlans.size})",
                                     fontFamily = Lato,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -425,12 +440,19 @@ fun PlansListScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
+                            val (emptyTitle, emptyDesc) = when (uiState.selectedFilter) {
+                                PlanFilterTab.PLANNED ->
+                                    "Tidak ada jadwal direncanakan" to
+                                        "Buat rencana kunjungan baru atau aktifkan kembali jadwal yang dibatalkan."
+                                PlanFilterTab.VISITED ->
+                                    "Belum ada destinasi yang dikunjungi" to
+                                        "Buka detail rencana untuk menandai kunjungan yang sudah selesai."
+                                PlanFilterTab.CANCELLED ->
+                                    "Tidak ada rencana yang dibatalkan" to
+                                        "Rencana yang kamu batalkan akan tercatat rapi di sini."
+                            }
                             Text(
-                                text = if (uiState.selectedFilter == PlanFilterTab.UPCOMING) {
-                                    "Tidak ada jadwal mendatang"
-                                } else {
-                                    "Belum ada jadwal yang selesai"
-                                },
+                                text = emptyTitle,
                                 fontFamily = JosefinSans,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 17.sp,
@@ -439,17 +461,13 @@ fun PlansListScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = if (uiState.selectedFilter == PlanFilterTab.UPCOMING) {
-                                    "Semua rencanamu sebelumnya ada di tab Selesai, atau buat jadwal baru sekarang."
-                                } else {
-                                    "Rencana yang tanggal kunjungannya sudah lewat akan tampil otomatis di sini."
-                                },
+                                text = emptyDesc,
                                 fontFamily = Lato,
                                 fontSize = 13.sp,
                                 color = colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                            if (uiState.selectedFilter == PlanFilterTab.UPCOMING) {
+                            if (uiState.selectedFilter == PlanFilterTab.PLANNED) {
                                 Spacer(modifier = Modifier.height(18.dp))
                                 JelajahKotaPrimaryButton(
                                     text = "Buat Rencana Baru",
@@ -474,8 +492,14 @@ fun PlansListScreen(
                             items(uiState.filteredPlans, key = { it.id }) { plan ->
                                 PlanCardItem(
                                     plan = plan,
-                                    status = plan.statusOn(uiState.minSelectableDate),
-                                    onClick = { onPlaceClick(plan.placeId) },
+                                    today = uiState.minSelectableDate,
+                                    onClick = {
+                                        if (onPlanDetailClick != null) {
+                                            onPlanDetailClick(plan.id)
+                                        } else {
+                                            onPlaceClick(plan.placeId)
+                                        }
+                                    },
                                     onEditClick = {
                                         onDismissError()
                                         planPendingEditId = plan.id
@@ -745,7 +769,7 @@ private fun PickDestinationBottomSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditPlanDialog(
+internal fun EditPlanDialog(
     plan: VisitPlan,
     minSelectableDate: LocalDate,
     isSaving: Boolean,
@@ -1036,17 +1060,20 @@ private fun EditPlanDialog(
 @Composable
 private fun PlanCardItem(
     plan: VisitPlan,
-    status: VisitPlanStatus,
+    today: LocalDate,
     onClick: () -> Unit,
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val (badgeBg, badgeFg) = when (status) {
-        VisitPlanStatus.UPCOMING -> colorScheme.primaryContainer to colorScheme.onPrimaryContainer
-        VisitPlanStatus.ONGOING -> colorScheme.tertiaryContainer to colorScheme.onTertiaryContainer
-        VisitPlanStatus.COMPLETED -> colorScheme.surface to colorScheme.onSurfaceVariant
+    val isOngoingToday = plan.isOngoingOn(today)
+    val badgeLabel = if (isOngoingToday) "Hari Ini" else plan.status.label
+    val (badgeBg, badgeFg) = when {
+        isOngoingToday -> colorScheme.tertiaryContainer to colorScheme.onTertiaryContainer
+        plan.status == VisitPlanStatus.PLANNED -> colorScheme.primaryContainer to colorScheme.onPrimaryContainer
+        plan.status == VisitPlanStatus.VISITED -> colorScheme.secondaryContainer to colorScheme.onSecondaryContainer
+        else -> colorScheme.errorContainer to colorScheme.onErrorContainer
     }
 
     Surface(
@@ -1067,7 +1094,7 @@ private fun PlanCardItem(
                     color = badgeBg
                 ) {
                     Text(
-                        text = status.label,
+                        text = badgeLabel,
                         fontFamily = Lato,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,

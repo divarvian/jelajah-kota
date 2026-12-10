@@ -15,6 +15,7 @@ import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
 import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
+import com.arvian.jelajahkota.core.domain.repository.GalleryRepository
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.repository.PlansRepository
 import com.arvian.jelajahkota.core.domain.repository.ProfileRepository
@@ -35,7 +36,8 @@ class HomeViewModel(
     private val locationProvider: LocationProvider = NoOpLocationProvider(),
     private val preferencesRepository: UserPreferencesRepository? = null,
     private val plansRepository: PlansRepository? = null,
-    private val planReminderScheduler: PlanReminderScheduler = NoOpPlanReminderScheduler()
+    private val planReminderScheduler: PlanReminderScheduler = NoOpPlanReminderScheduler(),
+    private val galleryRepository: GalleryRepository? = null
 ) : ViewModel() {
 
     private val initialCities = placesRepository.getCachedCityDestinations()
@@ -63,6 +65,16 @@ class HomeViewModel(
     init {
         loadData()
         observeLocationPreference()
+        galleryRepository?.let { repo ->
+            viewModelScope.launch {
+                repo.getAllPhotos().collect { photos ->
+                    _uiState.update { it.copy(recentVisitorPhotos = photos.take(8)) }
+                }
+            }
+            viewModelScope.launch {
+                repo.refreshAllPhotos()
+            }
+        }
     }
 
     private fun observeLocationPreference() {
@@ -107,8 +119,9 @@ class HomeViewModel(
             ) { catalog, aux ->
                 val today = LocalDate.now()
                 val upcoming = if (catalog.user != null) {
-                    aux.plans.filter { it.statusOn(today) != VisitPlanStatus.COMPLETED }
-                        .sortedBy { it.startEpochDay }
+                    aux.plans.filter {
+                        it.status == VisitPlanStatus.PLANNED && !it.isPastDueOn(today)
+                    }.sortedBy { it.startEpochDay }
                 } else {
                     emptyList()
                 }
@@ -203,6 +216,7 @@ class HomeViewModel(
             try {
                 val placesResult = placesRepository.refresh()
                 val plansResult = plansRepository?.refresh()
+                galleryRepository?.refreshAllPhotos()
                 if (isLocationPreferenceEnabled && locationProvider.hasLocationPermission()) {
                     locationProvider.refreshLocation()
                 }
@@ -266,7 +280,8 @@ class HomeViewModel(
         private val locationProvider: LocationProvider = NoOpLocationProvider(),
         private val preferencesRepository: UserPreferencesRepository? = null,
         private val plansRepository: PlansRepository? = null,
-        private val planReminderScheduler: PlanReminderScheduler = NoOpPlanReminderScheduler()
+        private val planReminderScheduler: PlanReminderScheduler = NoOpPlanReminderScheduler(),
+        private val galleryRepository: GalleryRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -276,7 +291,8 @@ class HomeViewModel(
                 locationProvider = locationProvider,
                 preferencesRepository = preferencesRepository,
                 plansRepository = plansRepository,
-                planReminderScheduler = planReminderScheduler
+                planReminderScheduler = planReminderScheduler,
+                galleryRepository = galleryRepository
             ) as T
         }
     }

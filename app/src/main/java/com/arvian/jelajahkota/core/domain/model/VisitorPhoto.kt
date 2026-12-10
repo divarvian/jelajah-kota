@@ -5,6 +5,7 @@ import androidx.annotation.DrawableRes
 data class VisitorPhoto(
     val id: String,
     val placeId: String,
+    val placeName: String = "",
     val userId: String,
     val uploaderName: String,
     val uploaderAvatarUrl: String? = null,

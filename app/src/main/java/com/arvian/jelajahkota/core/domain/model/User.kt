@@ -33,7 +33,8 @@ data class User(
     val gender: String = "",
     val avatarUrl: String? = null,
     val avatarStoragePath: String? = null,
-    val avatarResId: Int = 0
+    val avatarResId: Int = 0,
+    val isAdmin: Boolean = false
 )
 
 sealed interface SignUpOutcome {

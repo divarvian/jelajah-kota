@@ -63,14 +63,16 @@ internal fun MainShellScreen(
             locationProvider = container.locationProvider,
             preferencesRepository = container.preferencesRepository,
             plansRepository = container.plansRepository,
-            planReminderScheduler = container.planReminderScheduler
+            planReminderScheduler = container.planReminderScheduler,
+            galleryRepository = container.galleryRepository
         )
     }
     val exploreFactory = remember(container) {
         ExploreViewModel.Factory(
             placesRepository = container.placesRepository,
             locationProvider = container.locationProvider,
-            preferencesRepository = container.preferencesRepository
+            preferencesRepository = container.preferencesRepository,
+            authRepository = container.authRepository
         )
     }
     val plansFactory = remember(container) {
@@ -145,6 +147,9 @@ internal fun MainShellScreen(
                         onNavigateToPlaceDetail = { placeId ->
                             navController.safeNavigate(PlaceDetailDestination(placeId = placeId))
                         },
+                        onNavigateToCommunityGallery = {
+                            navController.safeNavigate(CommunityGalleryDestination())
+                        },
                         onNavigateToPlans = {
                             coordinator.selectTab(JelajahKotaTab.JADWALKAN)
                         },
@@ -176,6 +181,9 @@ internal fun MainShellScreen(
                         reselectEvents = coordinator.reselectEvents,
                         onShowMessage = showMessage,
                         onShowSnackbar = showSnackbar,
+                        onAddPlaceClick = {
+                            navController.safeNavigate(PlaceFormDestination(placeId = null))
+                        },
                         onNavigateToPlaceDetail = { placeId ->
                             navController.safeNavigate(PlaceDetailDestination(placeId = placeId))
                         }
@@ -187,6 +195,9 @@ internal fun MainShellScreen(
                         reselectEvents = coordinator.reselectEvents,
                         onNavigateToPlaceDetail = { placeId ->
                             navController.safeNavigate(PlaceDetailDestination(placeId = placeId))
+                        },
+                        onNavigateToPlanDetail = { planId ->
+                            navController.safeNavigate(VisitPlanDetailDestination(planId = planId))
                         },
                         onNavigateToSchedulePlace = { placeId ->
                             navController.safeNavigate(DatePickerDestination(placeId = placeId))
@@ -244,6 +255,12 @@ internal fun MainShellScreen(
                         },
                         onNavigateToMyReviews = {
                             navController.safeNavigate(MyReviewsDestination)
+                        },
+                        onNavigateToCommunityGallery = {
+                            navController.safeNavigate(CommunityGalleryDestination())
+                        },
+                        onNavigateToManagePlaces = {
+                            navController.safeNavigate(ManagePlacesDestination)
                         },
                         onShowMessage = showMessage,
                         onShowSnackbar = showSnackbar,

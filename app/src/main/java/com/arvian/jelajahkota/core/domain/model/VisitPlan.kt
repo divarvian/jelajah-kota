@@ -3,10 +3,21 @@ package com.arvian.jelajahkota.core.domain.model
 import androidx.annotation.DrawableRes
 import java.time.LocalDate
 
-enum class VisitPlanStatus(val label: String) {
-    UPCOMING("Akan Datang"),
-    ONGOING("Berlangsung"),
-    COMPLETED("Selesai")
+enum class VisitPlanStatus(
+    val code: String,
+    val label: String
+) {
+    PLANNED("planned", "Direncanakan"),
+    VISITED("visited", "Dikunjungi"),
+    CANCELLED("cancelled", "Dibatalkan");
+
+    companion object {
+        fun fromCode(raw: String?): VisitPlanStatus = when (raw?.trim()?.lowercase()) {
+            "visited", "completed", "dikunjungi", "selesai" -> VISITED
+            "cancelled", "canceled", "dibatalkan", "batal" -> CANCELLED
+            else -> PLANNED
+        }
+    }
 }
 
 data class VisitPlan(
@@ -21,19 +32,22 @@ data class VisitPlan(
     val durationDays: Int,
     val visitorCount: Int,
     val notes: String = "",
+    val status: VisitPlanStatus = VisitPlanStatus.PLANNED,
     val startEpochDay: Long = 0L,
     val endEpochDay: Long = 0L,
     val createdAt: Long = System.currentTimeMillis()
 ) {
-    fun statusOn(today: LocalDate = LocalDate.now()): VisitPlanStatus {
-        if (startEpochDay <= 0L) return VisitPlanStatus.UPCOMING
+    fun isOngoingOn(today: LocalDate = LocalDate.now()): Boolean {
+        if (status != VisitPlanStatus.PLANNED || startEpochDay <= 0L) return false
         val todayEpoch = today.toEpochDay()
         val effectiveEnd = if (endEpochDay >= startEpochDay) endEpochDay else startEpochDay
-        return when {
-            todayEpoch < startEpochDay -> VisitPlanStatus.UPCOMING
-            todayEpoch <= effectiveEnd -> VisitPlanStatus.ONGOING
-            else -> VisitPlanStatus.COMPLETED
-        }
+        return todayEpoch in startEpochDay..effectiveEnd
+    }
+
+    fun isPastDueOn(today: LocalDate = LocalDate.now()): Boolean {
+        if (status != VisitPlanStatus.PLANNED || startEpochDay <= 0L) return false
+        val effectiveEnd = if (endEpochDay >= startEpochDay) endEpochDay else startEpochDay
+        return today.toEpochDay() > effectiveEnd
     }
 
     fun daysUntilStart(today: LocalDate = LocalDate.now()): Long {

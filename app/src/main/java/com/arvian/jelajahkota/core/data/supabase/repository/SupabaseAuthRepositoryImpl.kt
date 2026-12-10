@@ -5,6 +5,7 @@ import com.arvian.jelajahkota.core.common.dispatcher.DispatcherProvider
 import com.arvian.jelajahkota.core.data.supabase.SupabaseErrorMapper
 import com.arvian.jelajahkota.core.data.supabase.dto.ProfileDto
 import com.arvian.jelajahkota.core.data.supabase.dto.SupabaseMappers.toDomain
+import com.arvian.jelajahkota.core.data.supabase.dto.UserRoleDto
 import com.arvian.jelajahkota.core.domain.model.SignUpOutcome
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
@@ -74,17 +75,27 @@ class SupabaseAuthRepositoryImpl(
 
     private suspend fun loadOrBuildUser(authUser: UserInfo): User {
         val fallback = userFromAuthInfo(authUser)
+        val isAdmin = runCatching {
+            client.from("user_roles")
+                .select {
+                    filter {
+                        eq("user_id", authUser.id)
+                        eq("role", "admin")
+                    }
+                }
+                .decodeSingleOrNull<UserRoleDto>() != null
+        }.getOrDefault(false)
         return try {
             val remote = client.from("profiles")
                 .select {
                     filter { eq("id", authUser.id) }
                 }
                 .decodeSingleOrNull<ProfileDto>()
-            remote?.toDomain() ?: fallback
+            remote?.toDomain(isAdmin = isAdmin) ?: fallback.copy(isAdmin = isAdmin)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            fallback
+            fallback.copy(isAdmin = isAdmin)
         }
     }
 

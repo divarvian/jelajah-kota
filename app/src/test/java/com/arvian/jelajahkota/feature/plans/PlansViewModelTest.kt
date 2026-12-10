@@ -4,6 +4,7 @@ import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
+import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.repository.PlansRepository
 import kotlinx.coroutines.Dispatchers
@@ -156,18 +157,38 @@ class PlansViewModelTest {
         val pastPlan = upcomingPlan.copy(
             id = "plan_past",
             startEpochDay = fixedToday.minusDays(5).toEpochDay(),
-            endEpochDay = fixedToday.minusDays(3).toEpochDay()
+            endEpochDay = fixedToday.minusDays(3).toEpochDay(),
+            status = VisitPlanStatus.VISITED
+        )
+        val cancelledPlan = upcomingPlan.copy(
+            id = "plan_cancelled",
+            status = VisitPlanStatus.CANCELLED
         )
         fakePlansRepository.savePlan(upcomingPlan)
         fakePlansRepository.savePlan(pastPlan)
+        fakePlansRepository.savePlan(cancelledPlan)
         testDispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals(1, viewModel.uiState.value.upcomingPlans.size)
-        assertEquals(1, viewModel.uiState.value.completedPlans.size)
+        assertEquals(1, viewModel.uiState.value.plannedPlans.size)
+        assertEquals(1, viewModel.uiState.value.visitedPlans.size)
+        assertEquals(1, viewModel.uiState.value.cancelledPlans.size)
         assertEquals(1, viewModel.uiState.value.filteredPlans.size)
 
-        viewModel.selectFilter(PlanFilterTab.COMPLETED)
+        viewModel.selectFilter(PlanFilterTab.VISITED)
         assertEquals("plan_past", viewModel.uiState.value.filteredPlans.first().id)
+
+        viewModel.selectFilter(PlanFilterTab.CANCELLED)
+        assertEquals("plan_cancelled", viewModel.uiState.value.filteredPlans.first().id)
+
+        // Transition status CANCELLED -> PLANNED -> VISITED
+        viewModel.updatePlanStatus("plan_cancelled", VisitPlanStatus.PLANNED)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(2, viewModel.uiState.value.plannedPlans.size)
+        assertEquals(0, viewModel.uiState.value.cancelledPlans.size)
+
+        viewModel.updatePlanStatus("plan_cancelled", VisitPlanStatus.CANCELLED)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, viewModel.uiState.value.cancelledPlans.size)
 
         // Reject invalid date order on update
         viewModel.updatePlan(
@@ -221,7 +242,7 @@ class PlansViewModelTest {
         // Delete surfaces confirmation message
         viewModel.deletePlan("plan_upcoming")
         testDispatcher.scheduler.advanceUntilIdle()
-        assertEquals(1, viewModel.uiState.value.savedPlans.size)
+        assertEquals(2, viewModel.uiState.value.savedPlans.size)
         assertEquals("Rencana kunjungan berhasil dihapus.", viewModel.uiState.value.actionMessage)
     }
 
@@ -257,6 +278,14 @@ class PlansViewModelTest {
                         notes = notes
                     ).also { updated = it }
                 } else existing
+            }
+            return updated?.let { Result.success(it) } ?: Result.failure(NoSuchElementException())
+        }
+
+        override suspend fun updatePlanStatus(planId: String, status: VisitPlanStatus): Result<VisitPlan> {
+            var updated: VisitPlan? = null
+            plansFlow.value = plansFlow.value.map { existing ->
+                if (existing.id == planId) existing.copy(status = status).also { updated = it } else existing
             }
             return updated?.let { Result.success(it) } ?: Result.failure(NoSuchElementException())
         }

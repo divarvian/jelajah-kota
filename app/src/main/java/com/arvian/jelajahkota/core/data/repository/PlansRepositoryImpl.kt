@@ -3,6 +3,7 @@ package com.arvian.jelajahkota.core.data.repository
 import com.arvian.jelajahkota.R
 import com.arvian.jelajahkota.core.common.date.IndonesianDateFormatter
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
+import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
 import com.arvian.jelajahkota.core.domain.repository.PlansRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -119,6 +120,25 @@ class PlansRepositoryImpl(
                     existing
                 }
             }.sortedBy { it.startEpochDay }
+            byUser + (scopeKey to next)
+        }
+        return updated?.let { Result.success(it) }
+            ?: Result.failure(NoSuchElementException("Rencana kunjungan tidak ditemukan."))
+    }
+
+    override suspend fun updatePlanStatus(planId: String, status: VisitPlanStatus): Result<VisitPlan> {
+        val scopeKey = currentScopeKey()
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        var updated: VisitPlan? = null
+        plansByUser.update { byUser ->
+            val current = byUser[scopeKey] ?: seedPlans
+            val next = current.map { existing ->
+                if (existing.id == planId) {
+                    existing.copy(status = status).also { updated = it }
+                } else {
+                    existing
+                }
+            }
             byUser + (scopeKey to next)
         }
         return updated?.let { Result.success(it) }

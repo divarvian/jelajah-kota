@@ -109,7 +109,11 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val placesRepository: PlacesRepository by lazy {
         if (isSupabaseEnabled) {
-            SupabasePlacesRepositoryImpl(supabaseProvider.client, dispatchers = dispatchers)
+            SupabasePlacesRepositoryImpl(
+                client = supabaseProvider.client,
+                authRepository = supabaseAuthRepo,
+                dispatchers = dispatchers
+            )
         } else {
             PlacesRepositoryImpl()
         }
@@ -197,7 +201,11 @@ class DefaultAppContainer(context: Context) : AppContainer {
                 authRepository.getCurrentUser(),
                 preferencesRepository.observeAppSettings()
             ) { plans, user, settings ->
-                val activePlans = if (user != null) plans else emptyList()
+                val activePlans = if (user != null) {
+                    plans.filter { it.status == com.arvian.jelajahkota.core.domain.model.VisitPlanStatus.PLANNED }
+                } else {
+                    emptyList()
+                }
                 val shouldSchedule = user != null &&
                     settings.planRemindersEnabled &&
                     planReminderScheduler.hasNotificationPermission()

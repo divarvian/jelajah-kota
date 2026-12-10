@@ -1,6 +1,7 @@
 package com.arvian.jelajahkota.core.domain.repository
 
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
+import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
 import kotlinx.coroutines.flow.Flow
 
 interface PlansRepository {
@@ -15,5 +16,7 @@ interface PlansRepository {
         visitorCount: Int,
         notes: String
     ): Result<VisitPlan>
+    suspend fun updatePlanStatus(planId: String, status: VisitPlanStatus): Result<VisitPlan> =
+        Result.failure(UnsupportedOperationException("Perubahan status belum didukung."))
     suspend fun deletePlan(planId: String): Result<Unit>
 }

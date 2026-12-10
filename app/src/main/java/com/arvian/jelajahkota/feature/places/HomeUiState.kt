@@ -7,6 +7,7 @@ import com.arvian.jelajahkota.core.domain.model.CityDestination
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
+import com.arvian.jelajahkota.core.domain.model.VisitorPhoto
 
 @Immutable
 data class HomeUiState(
@@ -21,6 +22,7 @@ data class HomeUiState(
     val allPlaces: List<Place> = emptyList(),
     val cityDestinations: List<CityDestination> = emptyList(),
     val categories: List<CategoryItem> = emptyList(),
+    val recentVisitorPhotos: List<VisitorPhoto> = emptyList(),
     val selectedCityName: String? = null,
     val selectedCategoryName: String? = null,
     val userLocation: UserCoordinates? = null,

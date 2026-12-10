@@ -41,4 +41,33 @@ internal fun NavGraphBuilder.galleryNavGraph(
             onShowSnackbar = showSnackbar
         )
     }
+
+    composable<CommunityGalleryDestination> { backStackEntry ->
+        val destination: CommunityGalleryDestination = backStackEntry.toRoute()
+        val galleryViewModel: PlaceGalleryViewModel = viewModel(
+            factory = PlaceGalleryViewModel.Factory(
+                galleryRepository = container.galleryRepository,
+                placesRepository = container.placesRepository,
+                authRepository = container.authRepository,
+                placeId = "",
+                initialShowMineOnly = destination.showMineOnly
+            )
+        )
+        val pendingAction by container.mainShellCoordinator.pendingPostAuthAction
+            .collectAsStateWithLifecycle()
+
+        PlaceGalleryRoute(
+            viewModel = galleryViewModel,
+            onNavigateBack = { navController.safePopBackStack() },
+            onNavigateToPlaceDetail = { placeId ->
+                navController.safeNavigate(PlaceDetailDestination(placeId = placeId))
+            },
+            onNavigateToSignIn = { navController.safeNavigate(SignInDestination()) },
+            pendingPostAuthAction = pendingAction,
+            onSetPendingPostAuthAction = container.mainShellCoordinator::setPendingPostAuthAction,
+            onConsumePendingPostAuthAction = container.mainShellCoordinator::consumePendingPostAuthAction,
+            onShowMessage = showMessage,
+            onShowSnackbar = showSnackbar
+        )
+    }
 }

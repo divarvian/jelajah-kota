@@ -9,6 +9,7 @@ import com.arvian.jelajahkota.core.domain.model.Review
 import com.arvian.jelajahkota.core.domain.model.ReviewMetrics
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
+import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
 import com.arvian.jelajahkota.core.domain.model.VisitorPhoto
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -59,6 +60,12 @@ data class PlaceReviewSummaryDto(
 // -----------------------------------------------------------------------------
 // Profiles
 // -----------------------------------------------------------------------------
+
+@Serializable
+data class UserRoleDto(
+    @SerialName("user_id") val userId: String,
+    val role: String
+)
 
 @Serializable
 data class ProfileDto(
@@ -119,10 +126,12 @@ data class PlaceDto(
     @SerialName("category_id") val categoryId: String = "",
     val name: String,
     val location: String,
+    val district: String = "",
     val city: NamedRelationDto? = null,
     val category: NamedRelationDto? = null,
     @SerialName("place_photos") val placePhotos: List<EmbeddedPlacePhotoDto> = emptyList(),
     val description: String = "",
+    val facilities: List<String> = emptyList(),
     val duration: String = "1-2 Jam",
     @SerialName("min_duration_minutes") val minDurationMinutes: Int? = null,
     @SerialName("max_duration_minutes") val maxDurationMinutes: Int? = null,
@@ -135,7 +144,68 @@ data class PlaceDto(
     @SerialName("image_url") val imageUrl: String? = null,
     val rating: Double = 0.0,
     @SerialName("review_count") val reviewCount: Int = 0,
-    @SerialName("is_popular") val isPopular: Boolean = false
+    @SerialName("is_popular") val isPopular: Boolean = false,
+    @SerialName("is_published") val isPublished: Boolean = true
+)
+
+@Serializable
+data class PlaceInsertDto(
+    val id: String,
+    @SerialName("city_id") val cityId: String,
+    @SerialName("category_id") val categoryId: String,
+    val name: String,
+    val location: String,
+    val district: String,
+    val description: String,
+    val facilities: List<String>,
+    val duration: String,
+    @SerialName("min_duration_minutes") val minDurationMinutes: Int?,
+    @SerialName("max_duration_minutes") val maxDurationMinutes: Int?,
+    @SerialName("ticket_price") val ticketPrice: String,
+    @SerialName("ticket_price_amount") val ticketPriceAmount: Int,
+    @SerialName("opening_hours") val openingHours: String,
+    @SerialName("operational_days") val operationalDays: String,
+    @SerialName("image_url") val imageUrl: String?,
+    val latitude: Double?,
+    val longitude: Double?,
+    @SerialName("created_by") val createdBy: String?,
+    @SerialName("is_popular") val isPopular: Boolean,
+    @SerialName("is_published") val isPublished: Boolean
+)
+
+@Serializable
+data class PlaceUpdateDto(
+    @SerialName("city_id") val cityId: String,
+    @SerialName("category_id") val categoryId: String,
+    val name: String,
+    val location: String,
+    val district: String,
+    val description: String,
+    val facilities: List<String>,
+    val duration: String,
+    @SerialName("min_duration_minutes") val minDurationMinutes: Int?,
+    @SerialName("max_duration_minutes") val maxDurationMinutes: Int?,
+    @SerialName("ticket_price") val ticketPrice: String,
+    @SerialName("ticket_price_amount") val ticketPriceAmount: Int,
+    @SerialName("opening_hours") val openingHours: String,
+    @SerialName("operational_days") val operationalDays: String,
+    @SerialName("image_url") val imageUrl: String?,
+    val latitude: Double?,
+    val longitude: Double?,
+    @SerialName("is_popular") val isPopular: Boolean,
+    @SerialName("is_published") val isPublished: Boolean
+)
+
+@Serializable
+data class PlacePublishedUpdateDto(
+    @SerialName("is_published") val isPublished: Boolean
+)
+
+@Serializable
+data class PlacePhotoInsertDto(
+    @SerialName("place_id") val placeId: String,
+    @SerialName("image_url") val imageUrl: String,
+    @SerialName("sort_order") val sortOrder: Int = 0
 )
 
 // -----------------------------------------------------------------------------
@@ -208,6 +278,7 @@ data class VisitPlanDto(
     @SerialName("end_date") val endDate: String,
     @SerialName("visitor_count") val visitorCount: Int = 1,
     val notes: String = "",
+    val status: String = "planned",
     @SerialName("created_at") val createdAt: String? = null,
     val place: PlaceSummaryEmbedDto? = null
 )
@@ -219,7 +290,8 @@ data class VisitPlanInsertDto(
     @SerialName("start_date") val startDate: String,
     @SerialName("end_date") val endDate: String,
     @SerialName("visitor_count") val visitorCount: Int,
-    val notes: String
+    val notes: String,
+    val status: String = "planned"
 )
 
 @Serializable
@@ -228,6 +300,11 @@ data class VisitPlanUpdateDto(
     @SerialName("end_date") val endDate: String,
     @SerialName("visitor_count") val visitorCount: Int,
     val notes: String
+)
+
+@Serializable
+data class VisitPlanStatusUpdateDto(
+    val status: String
 )
 
 // -----------------------------------------------------------------------------
@@ -246,7 +323,8 @@ data class VisitorPhotoDto(
     @SerialName("file_size_bytes") val fileSizeBytes: Int = 0,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
-    val author: PublicProfileEmbedDto? = null
+    val author: PublicProfileEmbedDto? = null,
+    val place: NamedRelationDto? = null
 )
 
 @Serializable
@@ -292,14 +370,24 @@ object SupabaseMappers {
         "cat_mountain" -> R.drawable.img_category_mountain
         "cat_nature" -> R.drawable.img_destination_waterfall
         "cat_family" -> R.drawable.img_destination_photo
+        "cat_culinary" -> R.drawable.img_destination_culinary
+        "cat_cafe" -> R.drawable.img_destination_cafe
+        "cat_study" -> R.drawable.img_destination_kayutangan
+        "cat_public_space" -> R.drawable.img_destination_alun_tugu
         else -> R.drawable.img_destination_photo
     }
 
     fun fallbackDrawableForPlace(placeId: String): Int = when (placeId.lowercase()) {
         "place_jodipan" -> R.drawable.img_destination_jodipan
+        "place_kampung_tridi" -> R.drawable.img_destination_jodipan
         "place_kayutangan" -> R.drawable.img_destination_kayutangan
         "place_bromo" -> R.drawable.img_destination_bromo
         "place_alun_tugu" -> R.drawable.img_destination_alun_tugu
+        "place_alun_malang" -> R.drawable.img_destination_alun_tugu
+        "place_perpus_malang", "place_perpus_um" -> R.drawable.img_destination_kayutangan
+        "place_toko_oen" -> R.drawable.img_destination_culinary
+        "place_splendid_malang" -> R.drawable.img_destination_alun_tugu
+        "place_lafayette_malang", "place_tuin_cafe" -> R.drawable.img_destination_cafe
         "place_museum_brawijaya" -> R.drawable.img_destination_kayutangan
         "place_waterfall" -> R.drawable.img_destination_waterfall
         "place_balekambang" -> R.drawable.img_category_beach
@@ -341,7 +429,7 @@ object SupabaseMappers {
         else -> "Kota Malang"
     }
 
-    fun ProfileDto.toDomain(): User = User(
+    fun ProfileDto.toDomain(isAdmin: Boolean = false): User = User(
         id = id,
         fullName = fullName.ifBlank { email.substringBefore("@").ifBlank { "Penjelajah" } },
         email = email,
@@ -352,7 +440,8 @@ object SupabaseMappers {
         gender = gender.orEmpty(),
         avatarUrl = avatarUrl?.takeIf { it.isNotBlank() },
         avatarStoragePath = avatarStoragePath?.takeIf { it.isNotBlank() },
-        avatarResId = 0
+        avatarResId = 0,
+        isAdmin = isAdmin
     )
 
     fun CityDto.toDomain(): CityDestination = CityDestination(
@@ -389,14 +478,16 @@ object SupabaseMappers {
             id = id,
             name = name,
             location = location,
+            district = district,
             city = resolvedCity,
             rating = rating,
             reviewCount = reviewCount,
             imageResId = fallbackDrawableForPlace(id),
             imageUrl = imageUrl,
-            galleryImageResIds = if (sortedPhotoUrls.isNotEmpty()) emptyList() else fallbackGalleryForPlace(id),
+            galleryImageResIds = if (sortedPhotoUrls.isNotEmpty() || !imageUrl.isNullOrBlank()) emptyList() else fallbackGalleryForPlace(id),
             galleryImageUrls = sortedPhotoUrls,
             description = description,
+            facilities = facilities.filter { it.isNotBlank() },
             duration = Place.formatDurationRange(minDurationMinutes, maxDurationMinutes, duration),
             minDurationMinutes = minDurationMinutes,
             maxDurationMinutes = maxDurationMinutes,
@@ -407,7 +498,10 @@ object SupabaseMappers {
             latitude = latitude,
             longitude = longitude,
             isPopular = isPopular,
-            category = resolvedCategory
+            isPublished = isPublished,
+            category = resolvedCategory,
+            cityId = cityId,
+            categoryId = categoryId
         )
     }
 
@@ -460,6 +554,7 @@ object SupabaseMappers {
             durationDays = duration,
             visitorCount = visitorCount,
             notes = notes,
+            status = VisitPlanStatus.fromCode(status),
             startEpochDay = parsedStart.toEpochDay(),
             endEpochDay = parsedEnd.toEpochDay(),
             createdAt = parseIsoEpochMs(createdAt)
@@ -478,9 +573,10 @@ object SupabaseMappers {
         )
     )
 
-    fun VisitorPhotoDto.toDomain(): VisitorPhoto = VisitorPhoto(
+    fun VisitorPhotoDto.toDomain(fallbackPlaceName: String = ""): VisitorPhoto = VisitorPhoto(
         id = id,
         placeId = placeId,
+        placeName = place?.name?.takeIf { it.isNotBlank() } ?: fallbackPlaceName,
         userId = userId,
         uploaderName = author?.fullName?.takeIf { it.isNotBlank() } ?: "Penjelajah",
         uploaderAvatarUrl = author?.avatarUrl?.takeIf { it.isNotBlank() },

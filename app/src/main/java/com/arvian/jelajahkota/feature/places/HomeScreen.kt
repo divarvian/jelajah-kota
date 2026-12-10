@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -54,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -75,12 +80,13 @@ import com.arvian.jelajahkota.core.designsystem.component.formatRating
 import com.arvian.jelajahkota.core.designsystem.theme.JelajahKotaTheme
 import com.arvian.jelajahkota.core.designsystem.theme.JosefinSans
 import com.arvian.jelajahkota.core.designsystem.theme.Lato
+import com.arvian.jelajahkota.core.designsystem.theme.White
 import com.arvian.jelajahkota.core.designsystem.theme.starAccentColor
 import com.arvian.jelajahkota.core.domain.model.CityDestination
 import com.arvian.jelajahkota.core.domain.model.Place
+import com.arvian.jelajahkota.core.domain.model.VisitorPhoto
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.model.VisitPlan
-import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
 import com.arvian.jelajahkota.feature.places.component.CategorySection
 import com.arvian.jelajahkota.feature.places.component.CitySelectorSection
 import com.arvian.jelajahkota.feature.places.component.HomeHeadline
@@ -100,6 +106,7 @@ fun HomeRoute(
     bottomContentPadding: Dp = 0.dp,
     reselectEvents: Flow<JelajahKotaTab> = emptyFlow(),
     onNavigateToPlaceDetail: (String) -> Unit = {},
+    onNavigateToCommunityGallery: () -> Unit = {},
     onNavigateToPlans: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToSignIn: () -> Unit = {},
@@ -199,6 +206,7 @@ fun HomeRoute(
             )
         },
         onProfileClick = onNavigateToProfile,
+        onSeeAllGalleryClick = onNavigateToCommunityGallery,
         onNotificationClick = {
             viewModel.syncNotificationPermissionStatus()
             showRemindersSheet = true
@@ -677,10 +685,10 @@ private fun UpcomingRemindersBottomSheet(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     upcomingPlans.take(4).forEach { plan ->
-                        val status = plan.statusOn(today)
+                        val isOngoing = plan.isOngoingOn(today)
                         val daysLeft = plan.daysUntilStart(today)
                         val countdownLabel = when {
-                            status == VisitPlanStatus.ONGOING -> "Sedang Berlangsung"
+                            isOngoing -> "Sedang Berlangsung"
                             daysLeft == 0L -> "Hari Ini!"
                             daysLeft == 1L -> "Besok!"
                             daysLeft in 2L..7L -> "Dalam $daysLeft hari"
@@ -771,6 +779,7 @@ fun HomeScreen(
     onNotificationClick: () -> Unit,
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
+    onSeeAllGalleryClick: () -> Unit = {},
     onRefresh: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp
 ) {
@@ -928,9 +937,174 @@ fun HomeScreen(
                         onSeeAllClick = onSeeAllRecommendedClick
                     )
                 }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HomeVisitorMomentsSection(
+                    photos = uiState.recentVisitorPhotos,
+                    onSeeAllClick = onSeeAllGalleryClick
+                )
             }
 
             Spacer(modifier = Modifier.height(bottomContentPadding + 16.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomeVisitorMomentsSection(
+    photos: List<VisitorPhoto>,
+    onSeeAllClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Momen Pengunjung",
+                fontFamily = JosefinSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                color = colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = onSeeAllClick,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "Lihat Semua",
+                    fontFamily = Lato,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = colorScheme.primary
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        if (photos.isEmpty()) {
+            Surface(
+                onClick = onSeeAllClick,
+                shape = RoundedCornerShape(16.dp),
+                color = colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = null,
+                            tint = colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Bagikan Momen Perjalananmu",
+                            fontFamily = Lato,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Lihat galeri komunitas atau unggah foto destinasi favoritmu.",
+                            fontFamily = Lato,
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(photos, key = { it.id }) { photo ->
+                    Surface(
+                        onClick = onSeeAllClick,
+                        shape = RoundedCornerShape(16.dp),
+                        color = colorScheme.surfaceVariant,
+                        modifier = Modifier.size(width = 142.dp, height = 166.dp)
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            JelajahKotaAsyncImage(
+                                imageUrl = photo.imageUrl,
+                                fallbackResId = photo.fallbackResId,
+                                contentDescription = photo.caption.ifBlank { "Foto oleh ${photo.uploaderName}" },
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.BottomStart)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                                        )
+                                    )
+                                    .padding(10.dp)
+                            ) {
+                                Column {
+                                    if (photo.placeName.isNotBlank()) {
+                                        Text(
+                                            text = photo.placeName,
+                                            fontFamily = Lato,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            color = White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = photo.uploaderName,
+                                        fontFamily = Lato,
+                                        fontSize = 10.sp,
+                                        color = White.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -942,10 +1116,10 @@ private fun UpcomingPlanBanner(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val today = remember { LocalDate.now() }
-    val status = plan.statusOn(today)
+    val isOngoing = plan.isOngoingOn(today)
     val days = plan.daysUntilStart(today)
     val countdownLabel = when {
-        status == VisitPlanStatus.ONGOING -> "Hari ini"
+        isOngoing -> "Hari ini"
         days == 0L -> "Hari ini"
         days == 1L -> "Besok"
         else -> "$days hari lagi"

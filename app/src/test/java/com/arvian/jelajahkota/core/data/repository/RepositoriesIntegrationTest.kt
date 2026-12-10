@@ -1,9 +1,11 @@
 package com.arvian.jelajahkota.core.data.repository
 
+import com.arvian.jelajahkota.core.domain.model.PlaceUpsertInput
 import com.arvian.jelajahkota.core.domain.model.Review
 import com.arvian.jelajahkota.core.domain.model.ReviewReportReason
 import com.arvian.jelajahkota.core.domain.model.SignUpOutcome
 import com.arvian.jelajahkota.core.domain.model.User
+import com.arvian.jelajahkota.core.domain.model.VisitPlanStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -37,7 +39,48 @@ class RepositoriesIntegrationTest {
             malangHeritage.map { it.id }.toSet()
         )
 
-        assertEquals(20, repo.getPlaces().first().size)
+        val malangAll = repo.searchPlaces(query = "", cityId = "malang", categoryId = null).first()
+        assertEquals(10, malangAll.size)
+        assertTrue(malangAll.all { it.district.isNotBlank() && it.facilities.isNotEmpty() })
+
+        assertEquals(9, repo.getCategories().first().size)
+        assertEquals(26, repo.getPlaces().first().size)
+
+        // Admin CRUD lifecycle (create, unpublish hides from public flow, update, delete)
+        val created = repo.createPlace(
+            PlaceUpsertInput(
+                cityId = "malang",
+                categoryId = "cat_cafe",
+                name = "Kopi Demo Malang",
+                location = "Jl. Ijen No. 99, Kota Malang",
+                district = "Kec. Klojen",
+                description = "Kafe uji coba katalog.",
+                facilities = listOf("Wi-Fi", "Stop Kontak")
+            )
+        ).getOrThrow()
+        assertEquals(27, repo.getPlaces().first().size)
+
+        repo.setPlacePublished(created.id, false).getOrThrow()
+        assertEquals(26, repo.getPlaces().first().size)
+        assertEquals(27, repo.getAllPlacesForAdmin().first().size)
+
+        val renamed = repo.updatePlace(
+            PlaceUpsertInput(
+                id = created.id,
+                cityId = "malang",
+                categoryId = "cat_cafe",
+                name = "Kopi Demo Updated",
+                location = "Jl. Ijen No. 99, Kota Malang",
+                district = "Kec. Klojen",
+                description = "Deskripsi baru.",
+                isPublished = true
+            )
+        ).getOrThrow()
+        assertEquals("Kopi Demo Updated", renamed.name)
+        assertEquals(27, repo.getPlaces().first().size)
+
+        assertTrue(repo.deletePlace(created.id).isSuccess)
+        assertEquals(26, repo.getAllPlacesForAdmin().first().size)
     }
 
     @Test
@@ -64,6 +107,11 @@ class RepositoriesIntegrationTest {
         assertEquals(5, updated.durationDays)
         assertEquals(5, updated.visitorCount)
         assertEquals("Rombongan keluarga", updated.notes)
+
+        val visited = plansRepo.updatePlanStatus(firstPlan.id, VisitPlanStatus.VISITED).getOrThrow()
+        assertEquals(VisitPlanStatus.VISITED, visited.status)
+        val cancelled = plansRepo.updatePlanStatus(firstPlan.id, VisitPlanStatus.CANCELLED).getOrThrow()
+        assertEquals(VisitPlanStatus.CANCELLED, cancelled.status)
     }
 
     @Test

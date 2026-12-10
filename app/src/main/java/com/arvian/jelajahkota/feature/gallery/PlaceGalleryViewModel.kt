@@ -3,6 +3,7 @@ package com.arvian.jelajahkota.feature.gallery
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.User
 import com.arvian.jelajahkota.core.domain.model.VisitorPhoto
 import com.arvian.jelajahkota.core.domain.repository.AuthRepository
@@ -19,13 +20,18 @@ class PlaceGalleryViewModel(
     private val galleryRepository: GalleryRepository,
     private val placesRepository: PlacesRepository,
     private val authRepository: AuthRepository,
-    private val placeId: String
+    private val placeId: String = "",
+    initialShowMineOnly: Boolean = false
 ) : ViewModel() {
+
+    private val isGlobalMode = placeId.isBlank()
 
     private val _uiState = MutableStateFlow(
         PlaceGalleryUiState(
             placeId = placeId,
-            placeName = placesRepository.getCachedPlaceById(placeId)?.name.orEmpty(),
+            placeName = if (isGlobalMode) "" else placesRepository.getCachedPlaceById(placeId)?.name.orEmpty(),
+            availablePlaces = placesRepository.getCachedPlaces().sortedBy { it.name.lowercase() },
+            showMineOnly = isGlobalMode && initialShowMineOnly,
             isLoading = true
         )
     )
@@ -34,7 +40,11 @@ class PlaceGalleryViewModel(
     init {
         observeGallery()
         viewModelScope.launch {
-            val result = galleryRepository.refreshPhotosForPlace(placeId)
+            val result = if (isGlobalMode) {
+                galleryRepository.refreshAllPhotos()
+            } else {
+                galleryRepository.refreshPhotosForPlace(placeId)
+            }
             result.onFailure { error ->
                 _uiState.update {
                     it.copy(
@@ -49,29 +59,78 @@ class PlaceGalleryViewModel(
 
     private fun observeGallery() {
         viewModelScope.launch {
+            val photosFlow = if (isGlobalMode) {
+                galleryRepository.getAllPhotos()
+            } else {
+                galleryRepository.getPhotosForPlace(placeId)
+            }
+            val hasMoreFlow = if (isGlobalMode) {
+                galleryRepository.hasMoreAllPhotos()
+            } else {
+                galleryRepository.hasMorePhotosForPlace(placeId)
+            }
+            val loadedFlow = if (isGlobalMode) {
+                galleryRepository.hasLoadedAllPhotos()
+            } else {
+                galleryRepository.hasLoadedPhotosForPlace(placeId)
+            }
+
             combine(
                 combine(
-                    galleryRepository.getPhotosForPlace(placeId),
-                    placesRepository.getPlaceById(placeId),
+                    photosFlow,
+                    placesRepository.getPlaces(),
                     authRepository.getCurrentUser()
-                ) { photos, place, user -> Triple(photos, place?.name.orEmpty(), user) },
-                combine(
-                    galleryRepository.hasMorePhotosForPlace(placeId),
-                    galleryRepository.hasLoadedPhotosForPlace(placeId)
-                ) { hasMore, loaded -> Pair(hasMore, loaded) }
-            ) { (photos, placeName, user), (hasMore, loaded) ->
-                GallerySnapshot(photos, placeName, user, hasMore, loaded)
+                ) { photos, places, user -> Triple(photos, places, user) },
+                combine(hasMoreFlow, loadedFlow) { hasMore, loaded -> Pair(hasMore, loaded) }
+            ) { (photos, places, user), (hasMore, loaded) ->
+                val resolvedName = if (isGlobalMode) {
+                    ""
+                } else {
+                    places.firstOrNull { it.id == placeId }?.name.orEmpty()
+                }
+                GallerySnapshot(
+                    photos = photos,
+                    placeName = resolvedName,
+                    places = places.sortedBy { it.name.lowercase() },
+                    user = user,
+                    hasMore = hasMore,
+                    hasLoaded = loaded
+                )
             }.collect { snapshot ->
+                val nameById = snapshot.places.associate { it.id to it.name }
+                val enrichedPhotos = snapshot.photos.map { photo ->
+                    if (photo.placeName.isNotBlank()) photo
+                    else photo.copy(placeName = nameById[photo.placeId].orEmpty())
+                }
                 _uiState.update { current ->
                     current.copy(
                         placeName = snapshot.placeName.ifBlank { current.placeName },
-                        photos = snapshot.photos,
+                        photos = enrichedPhotos,
+                        availablePlaces = snapshot.places,
                         currentUser = snapshot.user,
+                        showMineOnly = if (snapshot.user == null) false else current.showMineOnly,
                         hasMore = snapshot.hasMore,
-                        isLoading = !snapshot.hasLoaded && snapshot.photos.isEmpty()
+                        isLoading = !snapshot.hasLoaded && enrichedPhotos.isEmpty()
                     )
                 }
             }
+        }
+    }
+
+    fun setShowMineOnly(mineOnly: Boolean) {
+        if (!isGlobalMode) return
+        _uiState.update { it.copy(showMineOnly = mineOnly && it.currentUser != null) }
+    }
+
+    fun selectPlaceFilter(filterPlaceId: String?) {
+        if (!isGlobalMode) return
+        _uiState.update { current ->
+            val next = if (filterPlaceId.isNullOrBlank() || current.selectedPlaceFilterId == filterPlaceId) {
+                null
+            } else {
+                filterPlaceId
+            }
+            current.copy(selectedPlaceFilterId = next)
         }
     }
 
@@ -80,7 +139,11 @@ class PlaceGalleryViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
             try {
-                val result = galleryRepository.refreshPhotosForPlace(placeId)
+                val result = if (isGlobalMode) {
+                    galleryRepository.refreshAllPhotos()
+                } else {
+                    galleryRepository.refreshPhotosForPlace(placeId)
+                }
                 result.onFailure { error ->
                     _uiState.update {
                         it.copy(
@@ -101,7 +164,11 @@ class PlaceGalleryViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true, errorMessage = null) }
             try {
-                val result = galleryRepository.loadMorePhotosForPlace(placeId)
+                val result = if (isGlobalMode) {
+                    galleryRepository.loadMoreAllPhotos()
+                } else {
+                    galleryRepository.loadMorePhotosForPlace(placeId)
+                }
                 result.onFailure { error ->
                     _uiState.update {
                         it.copy(errorMessage = error.message ?: "Gagal memuat foto lainnya.")
@@ -113,14 +180,26 @@ class PlaceGalleryViewModel(
         }
     }
 
-    fun uploadPhoto(bytes: ByteArray, declaredMimeType: String?, caption: String) {
+    fun uploadPhoto(
+        bytes: ByteArray,
+        declaredMimeType: String?,
+        caption: String,
+        targetPlaceId: String = placeId
+    ) {
         if (_uiState.value.isUploading) return
+        val resolvedPlaceId = targetPlaceId.trim().ifBlank { placeId }
+        if (resolvedPlaceId.isBlank()) {
+            _uiState.update {
+                it.copy(uploadErrorMessage = "Pilih destinasi terlebih dahulu sebelum mengunggah foto.")
+            }
+            return
+        }
         viewModelScope.launch {
             _uiState.update {
                 it.copy(isUploading = true, uploadErrorMessage = null, errorMessage = null)
             }
             val result = galleryRepository.uploadPhoto(
-                placeId = placeId,
+                placeId = resolvedPlaceId,
                 bytes = bytes,
                 declaredMimeType = declaredMimeType,
                 caption = caption.trim().take(VisitorPhoto.MAX_CAPTION_LENGTH)
@@ -188,11 +267,12 @@ class PlaceGalleryViewModel(
             val result = galleryRepository.deletePhoto(photo)
             result.fold(
                 onSuccess = {
+                    val partialWarning = galleryRepository.consumePartialDeleteWarning()
                     _uiState.update {
                         it.copy(
                             isDeleting = false,
                             deleteSuccess = true,
-                            actionMessage = "Foto berhasil dihapus."
+                            actionMessage = partialWarning ?: "Foto berhasil dihapus."
                         )
                     }
                 },
@@ -241,6 +321,7 @@ class PlaceGalleryViewModel(
     private data class GallerySnapshot(
         val photos: List<VisitorPhoto>,
         val placeName: String,
+        val places: List<Place>,
         val user: User?,
         val hasMore: Boolean,
         val hasLoaded: Boolean
@@ -250,11 +331,18 @@ class PlaceGalleryViewModel(
         private val galleryRepository: GalleryRepository,
         private val placesRepository: PlacesRepository,
         private val authRepository: AuthRepository,
-        private val placeId: String
+        private val placeId: String = "",
+        private val initialShowMineOnly: Boolean = false
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return PlaceGalleryViewModel(galleryRepository, placesRepository, authRepository, placeId) as T
+            return PlaceGalleryViewModel(
+                galleryRepository = galleryRepository,
+                placesRepository = placesRepository,
+                authRepository = authRepository,
+                placeId = placeId,
+                initialShowMineOnly = initialShowMineOnly
+            ) as T
         }
     }
 }
