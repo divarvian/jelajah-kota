@@ -3,7 +3,9 @@ package com.arvian.jelajahkota.core.data.repository
 import com.arvian.jelajahkota.R
 import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
+import com.arvian.jelajahkota.core.domain.model.MAX_OFFICIAL_PLACE_PHOTOS
 import com.arvian.jelajahkota.core.domain.model.Place
+import com.arvian.jelajahkota.core.domain.model.PlacePhotoSubmission
 import com.arvian.jelajahkota.core.domain.model.PlaceUpsertInput
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.validation.PlaceValidator
@@ -797,13 +799,15 @@ class PlacesRepositoryImpl : PlacesRepository {
 
     override suspend fun createPlace(
         input: PlaceUpsertInput,
-        coverImageBytes: ByteArray?,
-        coverMimeType: String?
+        photos: List<PlacePhotoSubmission>
     ): Result<Place> {
         val cityName = cities.firstOrNull { it.id == input.cityId }?.name ?: "Kota Malang"
         val categoryName = categories.firstOrNull { it.id == input.categoryId }?.name ?: "Wisata Kota"
         val id = input.id?.takeIf { it.isNotBlank() }
             ?: PlaceValidator.generateSlugId(input.name, UUID.randomUUID().toString().take(6))
+        val galleryUrls = resolveLocalPhotoUrls(id, photos).ifEmpty {
+            listOfNotNull(input.imageUrl?.trim()?.takeIf { it.isNotBlank() })
+        }
         val created = Place(
             id = id,
             name = input.name.trim(),
@@ -812,7 +816,8 @@ class PlacesRepositoryImpl : PlacesRepository {
             city = cityName,
             rating = 0.0,
             imageResId = R.drawable.img_destination_photo,
-            imageUrl = input.imageUrl,
+            imageUrl = galleryUrls.firstOrNull(),
+            galleryImageUrls = galleryUrls,
             description = input.description.trim(),
             facilities = input.facilities.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
             duration = Place.formatDurationRange(input.minDurationMinutes, input.maxDurationMinutes, "1-2 Jam"),
@@ -836,8 +841,7 @@ class PlacesRepositoryImpl : PlacesRepository {
 
     override suspend fun updatePlace(
         input: PlaceUpsertInput,
-        coverImageBytes: ByteArray?,
-        coverMimeType: String?
+        photos: List<PlacePhotoSubmission>?
     ): Result<Place> {
         val targetId = input.id?.takeIf { it.isNotBlank() }
             ?: return Result.failure(IllegalArgumentException("ID destinasi wajib diisi."))
@@ -845,12 +849,19 @@ class PlacesRepositoryImpl : PlacesRepository {
             ?: return Result.failure(NoSuchElementException("Destinasi tidak ditemukan."))
         val cityName = cities.firstOrNull { it.id == input.cityId }?.name ?: existing.city
         val categoryName = categories.firstOrNull { it.id == input.categoryId }?.name ?: existing.category
+        val galleryUrls = if (photos != null) {
+            resolveLocalPhotoUrls(targetId, photos)
+        } else {
+            existing.galleryImageUrls
+        }
+        val coverUrl = if (photos != null) galleryUrls.firstOrNull() else (input.imageUrl ?: existing.imageUrl)
         val updated = existing.copy(
             name = input.name.trim(),
             location = input.location.trim(),
             district = input.district.trim(),
             city = cityName,
-            imageUrl = input.imageUrl ?: existing.imageUrl,
+            imageUrl = coverUrl,
+            galleryImageUrls = galleryUrls,
             description = input.description.trim(),
             facilities = input.facilities.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
             duration = Place.formatDurationRange(input.minDurationMinutes, input.maxDurationMinutes, existing.duration),
@@ -871,6 +882,14 @@ class PlacesRepositoryImpl : PlacesRepository {
         allPlaces.update { current -> current.map { if (it.id == targetId) updated else it } }
         return Result.success(updated)
     }
+
+    private fun resolveLocalPhotoUrls(placeId: String, photos: List<PlacePhotoSubmission>): List<String> =
+        photos.take(MAX_OFFICIAL_PLACE_PHOTOS).mapIndexedNotNull { index, item ->
+            when (item) {
+                is PlacePhotoSubmission.Existing -> item.imageUrl.trim().takeIf { it.isNotBlank() }
+                is PlacePhotoSubmission.NewUpload -> "local://$placeId/photo_${index}_${UUID.randomUUID().toString().take(6)}.webp"
+            }
+        }.distinct()
 
     override suspend fun setPlacePublished(placeId: String, isPublished: Boolean): Result<Place> {
         val existing = allPlaces.value.firstOrNull { it.id == placeId }

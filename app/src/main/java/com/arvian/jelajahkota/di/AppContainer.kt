@@ -56,6 +56,7 @@ interface AppContainer {
     val isSupabaseEnabled: Boolean
     val mainShellCoordinator: MainShellCoordinator
     val locationProvider: LocationProvider
+    val geocodingRepository: com.arvian.jelajahkota.core.domain.repository.GeocodingRepository
     val planReminderScheduler: PlanReminderScheduler
     val preferencesRepository: UserPreferencesRepository
     val placesRepository: PlacesRepository
@@ -83,6 +84,10 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val locationProvider: LocationProvider by lazy {
         AndroidLocationProvider(appContext)
+    }
+
+    override val geocodingRepository: com.arvian.jelajahkota.core.domain.repository.GeocodingRepository by lazy {
+        com.arvian.jelajahkota.core.data.location.NominatimGeocodingRepositoryImpl(dispatchers)
     }
 
     override val planReminderScheduler: PlanReminderScheduler by lazy {

@@ -16,8 +16,10 @@ import com.arvian.jelajahkota.core.data.supabase.dto.SupabaseMappers.extractStor
 import com.arvian.jelajahkota.core.data.supabase.dto.SupabaseMappers.toDomain
 import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
+import com.arvian.jelajahkota.core.domain.model.MAX_OFFICIAL_PLACE_PHOTOS
 import com.arvian.jelajahkota.core.domain.model.Place
 import com.arvian.jelajahkota.core.domain.model.PlaceHasRelationsException
+import com.arvian.jelajahkota.core.domain.model.PlacePhotoSubmission
 import com.arvian.jelajahkota.core.domain.model.PlaceUpsertInput
 import com.arvian.jelajahkota.core.domain.repository.PlacesRepository
 import com.arvian.jelajahkota.core.domain.validation.PlaceValidator
@@ -226,22 +228,23 @@ class SupabasePlacesRepositoryImpl(
 
     override suspend fun createPlace(
         input: PlaceUpsertInput,
-        coverImageBytes: ByteArray?,
-        coverMimeType: String?
+        photos: List<PlacePhotoSubmission>
     ): Result<Place> {
         val activeUser = requireAdminUser().getOrElse { return Result.failure(it) }
         val placeId = input.id?.takeIf { it.isNotBlank() }
             ?: PlaceValidator.generateSlugId(input.name, UUID.randomUUID().toString().take(6))
 
-        var uploadedPath: String? = null
-        val resolvedImageUrl = if (coverImageBytes != null) {
-            val (path, url) = uploadCoverToStorage(placeId, coverImageBytes, coverMimeType)
-                .getOrElse { return Result.failure(it) }
-            uploadedPath = path
-            url
+        val uploadedPaths = mutableListOf<String>()
+        val resolvedUrls = if (photos.isNotEmpty()) {
+            uploadOrderedPhotos(placeId, photos.take(MAX_OFFICIAL_PLACE_PHOTOS), uploadedPaths)
+                .getOrElse { error ->
+                    rollbackUploadedPaths(uploadedPaths)
+                    return Result.failure(error)
+                }
         } else {
-            input.imageUrl
+            listOfNotNull(input.imageUrl?.trim()?.takeIf { it.isNotBlank() })
         }
+        val resolvedCoverUrl = resolvedUrls.firstOrNull()
 
         val durationLabel = Place.formatDurationRange(input.minDurationMinutes, input.maxDurationMinutes, "1-2 Jam")
         val payload = PlaceInsertDto(
@@ -260,7 +263,7 @@ class SupabasePlacesRepositoryImpl(
             ticketPriceAmount = input.ticketPriceAmount,
             openingHours = input.openingHours,
             operationalDays = input.operationalDays,
-            imageUrl = resolvedImageUrl,
+            imageUrl = resolvedCoverUrl,
             latitude = input.latitude,
             longitude = input.longitude,
             createdBy = activeUser.id,
@@ -273,28 +276,25 @@ class SupabasePlacesRepositoryImpl(
                 .insert(payload) { select(columns = PLACE_SELECT_COLUMNS) }
                 .decodeSingle<PlaceDto>()
 
-            if (!resolvedImageUrl.isNullOrBlank()) {
-                runCatching {
-                    client.from("place_photos").insert(
-                        PlacePhotoInsertDto(placeId = placeId, imageUrl = resolvedImageUrl, sortOrder = 0)
-                    )
+            if (resolvedUrls.isNotEmpty()) {
+                val photoRows = resolvedUrls.mapIndexed { index, url ->
+                    PlacePhotoInsertDto(placeId = placeId, imageUrl = url, sortOrder = index)
                 }
+                client.from("place_photos").insert(photoRows)
             }
 
-            val saved = mapPlaceWithLookups(dto).let { mapped ->
-                if (mapped.galleryImageUrls.isEmpty() && !resolvedImageUrl.isNullOrBlank()) {
-                    mapped.copy(galleryImageUrls = listOf(resolvedImageUrl), galleryImageResIds = emptyList())
-                } else {
-                    mapped
-                }
-            }
+            val saved = mapPlaceWithLookups(dto).copy(
+                imageUrl = resolvedCoverUrl,
+                galleryImageUrls = resolvedUrls,
+                galleryImageResIds = if (resolvedUrls.isNotEmpty()) emptyList() else fallbackGallery(placeId)
+            )
             upsertCachedPlace(saved)
             Result.success(saved)
         } catch (e: CancellationException) {
-            rollbackUploadedCover(uploadedPath)
+            rollbackUploadedPaths(uploadedPaths)
             throw e
         } catch (e: Throwable) {
-            rollbackUploadedCover(uploadedPath)
+            rollbackUploadedPaths(uploadedPaths)
             Result.failure(
                 IllegalStateException(
                     SupabaseErrorMapper.toUserMessage(e, "Gagal menambahkan tempat baru.")
@@ -305,23 +305,28 @@ class SupabasePlacesRepositoryImpl(
 
     override suspend fun updatePlace(
         input: PlaceUpsertInput,
-        coverImageBytes: ByteArray?,
-        coverMimeType: String?
+        photos: List<PlacePhotoSubmission>?
     ): Result<Place> {
         requireAdminUser().getOrElse { return Result.failure(it) }
         val placeId = input.id?.takeIf { it.isNotBlank() }
             ?: return Result.failure(IllegalArgumentException("ID tempat tidak valid."))
-        val previousImageUrl = allPlacesState.value.find { it.id == placeId }?.imageUrl
+        val existingPlace = allPlacesState.value.find { it.id == placeId }
+        val previousUrls = buildList {
+            existingPlace?.imageUrl?.takeIf { it.isNotBlank() }?.let(::add)
+            existingPlace?.galleryImageUrls.orEmpty().filter { it.isNotBlank() }.forEach(::add)
+        }.distinct()
 
-        var uploadedPath: String? = null
-        val resolvedImageUrl = if (coverImageBytes != null) {
-            val (path, url) = uploadCoverToStorage(placeId, coverImageBytes, coverMimeType)
-                .getOrElse { return Result.failure(it) }
-            uploadedPath = path
-            url
+        val uploadedPaths = mutableListOf<String>()
+        val finalUrls = if (photos != null) {
+            uploadOrderedPhotos(placeId, photos.take(MAX_OFFICIAL_PLACE_PHOTOS), uploadedPaths)
+                .getOrElse { error ->
+                    rollbackUploadedPaths(uploadedPaths)
+                    return Result.failure(error)
+                }
         } else {
-            input.imageUrl
+            previousUrls.ifEmpty { listOfNotNull(input.imageUrl?.trim()?.takeIf { it.isNotBlank() }) }
         }
+        val resolvedCoverUrl = finalUrls.firstOrNull()
 
         val durationLabel = Place.formatDurationRange(input.minDurationMinutes, input.maxDurationMinutes, "1-2 Jam")
         val payload = PlaceUpdateDto(
@@ -339,7 +344,7 @@ class SupabasePlacesRepositoryImpl(
             ticketPriceAmount = input.ticketPriceAmount,
             openingHours = input.openingHours,
             operationalDays = input.operationalDays,
-            imageUrl = resolvedImageUrl,
+            imageUrl = resolvedCoverUrl,
             latitude = input.latitude,
             longitude = input.longitude,
             isPopular = input.isPopular,
@@ -354,34 +359,34 @@ class SupabasePlacesRepositoryImpl(
                 }
                 .decodeSingle<PlaceDto>()
 
-            if (uploadedPath != null && !resolvedImageUrl.isNullOrBlank()) {
-                runCatching {
-                    if (!previousImageUrl.isNullOrBlank()) {
-                        client.from("place_photos").delete {
-                            filter {
-                                eq("place_id", placeId)
-                                eq("image_url", previousImageUrl)
-                            }
-                        }
-                    }
-                    client.from("place_photos").insert(
-                        PlacePhotoInsertDto(placeId = placeId, imageUrl = resolvedImageUrl, sortOrder = 0)
-                    )
-                }
-                val oldCustomPath = extractStoragePathFromPublicUrl(previousImageUrl, CATALOG_BUCKET)
-                if (oldCustomPath != null && oldCustomPath.startsWith("places/$placeId/") && oldCustomPath != uploadedPath) {
-                    runCatching { client.storage.from(CATALOG_BUCKET).delete(oldCustomPath) }
+            if (photos != null && finalUrls != previousUrls) {
+                replacePlacePhotos(placeId = placeId, newUrls = finalUrls, fallbackUrls = previousUrls)
+                val removedCustomPaths = (previousUrls - finalUrls.toSet())
+                    .mapNotNull { extractStoragePathFromPublicUrl(it, CATALOG_BUCKET) }
+                    .filter { it.startsWith("places/$placeId/") && it !in uploadedPaths }
+                if (removedCustomPaths.isNotEmpty()) {
+                    runCatching { client.storage.from(CATALOG_BUCKET).delete(removedCustomPaths) }
                 }
             }
 
-            val saved = mapPlaceWithLookups(dto)
+            val saved = mapPlaceWithLookups(dto).let { mapped ->
+                if (photos != null) {
+                    mapped.copy(
+                        imageUrl = resolvedCoverUrl,
+                        galleryImageUrls = finalUrls,
+                        galleryImageResIds = if (finalUrls.isNotEmpty()) emptyList() else fallbackGallery(placeId)
+                    )
+                } else {
+                    mapped
+                }
+            }
             upsertCachedPlace(saved)
             Result.success(saved)
         } catch (e: CancellationException) {
-            rollbackUploadedCover(uploadedPath)
+            rollbackUploadedPaths(uploadedPaths)
             throw e
         } catch (e: Throwable) {
-            rollbackUploadedCover(uploadedPath)
+            rollbackUploadedPaths(uploadedPaths)
             Result.failure(
                 IllegalStateException(
                     SupabaseErrorMapper.toUserMessage(e, "Gagal memperbarui informasi tempat.")
@@ -415,14 +420,20 @@ class SupabasePlacesRepositoryImpl(
 
     override suspend fun deletePlace(placeId: String): Result<Unit> {
         requireAdminUser().getOrElse { return Result.failure(it) }
-        val existingCover = allPlacesState.value.find { it.id == placeId }?.imageUrl
+        val existingPlace = allPlacesState.value.find { it.id == placeId }
+        val customPaths = buildList {
+            existingPlace?.imageUrl?.let(::add)
+            existingPlace?.galleryImageUrls.orEmpty().forEach(::add)
+        }
+            .distinct()
+            .mapNotNull { extractStoragePathFromPublicUrl(it, CATALOG_BUCKET) }
+            .filter { it.startsWith("places/$placeId/") }
         return try {
             client.from("places").delete {
                 filter { eq("id", placeId) }
             }
-            val customPath = extractStoragePathFromPublicUrl(existingCover, CATALOG_BUCKET)
-            if (customPath != null && customPath.startsWith("places/$placeId/")) {
-                runCatching { client.storage.from(CATALOG_BUCKET).delete(customPath) }
+            if (customPaths.isNotEmpty()) {
+                runCatching { client.storage.from(CATALOG_BUCKET).delete(customPaths) }
             }
             allPlacesState.update { list -> list.filterNot { it.id == placeId } }
             Result.success(Unit)
@@ -480,12 +491,67 @@ class SupabasePlacesRepositoryImpl(
         }
     }
 
-    private suspend fun rollbackUploadedCover(path: String?) {
-        if (path.isNullOrBlank()) return
-        withContext(NonCancellable) {
-            runCatching { client.storage.from(CATALOG_BUCKET).delete(path) }
+    private suspend fun uploadOrderedPhotos(
+        placeId: String,
+        submissions: List<PlacePhotoSubmission>,
+        uploadedPathsOut: MutableList<String>
+    ): Result<List<String>> {
+        val urls = mutableListOf<String>()
+        for (item in submissions) {
+            when (item) {
+                is PlacePhotoSubmission.Existing -> {
+                    val clean = item.imageUrl.trim()
+                    if (clean.isNotBlank()) urls += clean
+                }
+                is PlacePhotoSubmission.NewUpload -> {
+                    val (path, url) = uploadCoverToStorage(placeId, item.bytes, item.mimeType)
+                        .getOrElse { return Result.failure(it) }
+                    uploadedPathsOut += path
+                    urls += url
+                }
+            }
+        }
+        return Result.success(urls.distinct())
+    }
+
+    private suspend fun replacePlacePhotos(
+        placeId: String,
+        newUrls: List<String>,
+        fallbackUrls: List<String>
+    ) {
+        client.from("place_photos").delete {
+            filter { eq("place_id", placeId) }
+        }
+        if (newUrls.isEmpty()) return
+        try {
+            val rows = newUrls.mapIndexed { index, url ->
+                PlacePhotoInsertDto(placeId = placeId, imageUrl = url, sortOrder = index)
+            }
+            client.from("place_photos").insert(rows)
+        } catch (e: Throwable) {
+            if (fallbackUrls.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    runCatching {
+                        val restore = fallbackUrls.mapIndexed { index, url ->
+                            PlacePhotoInsertDto(placeId = placeId, imageUrl = url, sortOrder = index)
+                        }
+                        client.from("place_photos").insert(restore)
+                    }
+                }
+            }
+            throw e
         }
     }
+
+    private suspend fun rollbackUploadedPaths(paths: List<String>) {
+        if (paths.isEmpty()) return
+        withContext(NonCancellable) {
+            runCatching { client.storage.from(CATALOG_BUCKET).delete(paths) }
+        }
+    }
+
+    private fun fallbackGallery(placeId: String): List<Int> =
+        com.arvian.jelajahkota.core.data.supabase.dto.SupabaseMappers.fallbackGalleryForPlace(placeId)
 
     private fun mapPlaceWithLookups(dto: PlaceDto): Place {
         val cityNames = citiesState.value.associate { it.id to it.name }

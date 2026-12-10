@@ -125,6 +125,9 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.ktor3)
 
+    // Maps (OpenStreetMap picker for admin place form)
+    implementation(libs.osmdroid.android)
+
     // Debug Tooling
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)

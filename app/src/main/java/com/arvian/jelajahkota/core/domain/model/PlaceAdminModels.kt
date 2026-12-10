@@ -1,5 +1,16 @@
 package com.arvian.jelajahkota.core.domain.model
 
+const val MAX_OFFICIAL_PLACE_PHOTOS = 8
+
+sealed interface PlacePhotoSubmission {
+    data class Existing(val imageUrl: String) : PlacePhotoSubmission
+
+    class NewUpload(
+        val bytes: ByteArray,
+        val mimeType: String?
+    ) : PlacePhotoSubmission
+}
+
 data class PlaceUpsertInput(
     val id: String? = null,
     val cityId: String,
@@ -14,7 +25,7 @@ data class PlaceUpsertInput(
     val ticketPrice: String = "Gratis",
     val ticketPriceAmount: Int = 0,
     val openingHours: String = "08.00 - 17.00 WIB",
-    val operationalDays: String = "Setiap Hari (Senin - Minggu)",
+    val operationalDays: String = "Setiap Hari",
     val imageUrl: String? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,

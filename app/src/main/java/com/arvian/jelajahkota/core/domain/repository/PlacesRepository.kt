@@ -3,6 +3,7 @@ package com.arvian.jelajahkota.core.domain.repository
 import com.arvian.jelajahkota.core.domain.model.CategoryItem
 import com.arvian.jelajahkota.core.domain.model.CityDestination
 import com.arvian.jelajahkota.core.domain.model.Place
+import com.arvian.jelajahkota.core.domain.model.PlacePhotoSubmission
 import com.arvian.jelajahkota.core.domain.model.PlaceUpsertInput
 import kotlinx.coroutines.flow.Flow
 
@@ -31,14 +32,12 @@ interface PlacesRepository {
     // Admin catalogue CRUD operations (server-enforced by public.user_roles RLS)
     suspend fun createPlace(
         input: PlaceUpsertInput,
-        coverImageBytes: ByteArray? = null,
-        coverMimeType: String? = null
+        photos: List<PlacePhotoSubmission> = emptyList()
     ): Result<Place> = Result.failure(UnsupportedOperationException("Akses admin diperlukan."))
 
     suspend fun updatePlace(
         input: PlaceUpsertInput,
-        coverImageBytes: ByteArray? = null,
-        coverMimeType: String? = null
+        photos: List<PlacePhotoSubmission>? = null
     ): Result<Place> = Result.failure(UnsupportedOperationException("Akses admin diperlukan."))
 
     suspend fun setPlacePublished(placeId: String, isPublished: Boolean): Result<Place> =

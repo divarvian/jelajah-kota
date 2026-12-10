@@ -95,7 +95,9 @@ internal fun NavGraphBuilder.placesNavGraph(
             factory = PlaceFormViewModel.Factory(
                 placesRepository = container.placesRepository,
                 authRepository = container.authRepository,
-                placeId = destination.placeId
+                placeId = destination.placeId,
+                geocodingRepository = container.geocodingRepository,
+                locationProvider = container.locationProvider
             )
         )
         PlaceFormRoute(
