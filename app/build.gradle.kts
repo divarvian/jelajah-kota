@@ -38,6 +38,25 @@ fun resolveConfig(key: String): String {
     return value.trim().replace("\\", "\\\\").replace("\"", "\\\"")
 }
 
+val appVersionCode = (findProperty("appVersionCode") as String?)
+    ?.trim()
+    ?.toIntOrNull()
+    ?: 1
+val appVersionName = (findProperty("appVersionName") as String?)
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: "1.0.0"
+
+val releaseStoreFilePath = resolveConfig("RELEASE_STORE_FILE")
+val releaseStorePassword = resolveConfig("RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = resolveConfig("RELEASE_KEY_ALIAS")
+val releaseKeyPassword = resolveConfig("RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = releaseStoreFilePath.isNotEmpty() &&
+    releaseStorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty() &&
+    file(releaseStoreFilePath).exists()
+
 android {
     namespace = "com.arvian.jelajahkota"
     compileSdk = 37
@@ -46,8 +65,8 @@ android {
         applicationId = "com.arvian.jelajahkota"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -55,10 +74,24 @@ android {
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"${resolveConfig("SUPABASE_PUBLISHABLE_KEY")}\"")
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFilePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "src/main/keepRules/rules.keep"
